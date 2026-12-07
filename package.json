@@ -1,0 +1,13 @@
+{
+  "name": "realandriod",
+  "version": "0.1.0",
+  "private": true,
+  "description": "RealAndriod design specs and onboarding prototype",
+  "scripts": {
+    "test": "playwright test",
+    "serve": "python3 -m http.server 8000 --directory docs/Ui"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2"
+  }
+}

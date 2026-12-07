@@ -1,0 +1,597 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>RealAndriod — Onboarding, step 1</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --ink-0: #05070a;
+    --ink-1: #090c11;
+    --ink-2: #11161d;
+    --text-1: #eef3f7;
+    --text-2: #a4afbb;
+    --text-3: #6c7885;
+    --accent: #62d0ff;
+    --accent-ink: #04141c;
+    --hair: rgba(255, 255, 255, 0.08);
+    --hair-strong: rgba(255, 255, 255, 0.16);
+    --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body { height: 100%; }
+
+  body {
+    margin: 0;
+    background:
+      radial-gradient(120% 80% at 50% 0%, #10151c 0%, #07090d 55%, #04060a 100%);
+    color: var(--text-1);
+    font-family: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+  }
+
+  /* ---------- Device frame (desktop only) ---------- */
+
+  .phone {
+    position: relative;
+    width: min(430px, 100vw);
+    height: min(900px, calc(100dvh - 48px));
+    min-height: 640px;
+    overflow: hidden;
+    border-radius: 44px;
+    background: var(--ink-0);
+    box-shadow:
+      0 0 0 1px rgba(255, 255, 255, 0.09),
+      0 40px 90px rgba(0, 0, 0, 0.55);
+    display: flex;
+    flex-direction: column;
+    isolation: isolate;
+  }
+
+  /* ---------- Upper half: live camera ---------- */
+
+  .world {
+    position: relative;
+    flex: 1 1 60%;
+    min-height: 0;
+    overflow: hidden;
+    background: #0b1016;
+  }
+
+  .world > img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    filter: brightness(0.78) saturate(0.92) contrast(1.02);
+  }
+
+  .world-scrim {
+    position: absolute;
+    inset: 0;
+    background:
+      linear-gradient(to bottom, rgba(4, 6, 9, 0.55) 0%, rgba(4, 6, 9, 0) 22%),
+      linear-gradient(to bottom, rgba(5, 7, 10, 0) 62%, rgba(5, 7, 10, 0.65) 100%);
+    pointer-events: none;
+  }
+
+  .world-bar {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: calc(22px + env(safe-area-inset-top)) 24px 22px;
+    z-index: 3;
+  }
+
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 14px;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    color: var(--text-1);
+    text-shadow: 0 1px 12px rgba(0, 0, 0, 0.5);
+  }
+
+  .brand svg { display: block; color: var(--accent); }
+
+  .step {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: 11px;
+    letter-spacing: 0.02em;
+    color: rgba(238, 243, 247, 0.72);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .step-bars { display: flex; gap: 3px; }
+  .step-bars i {
+    display: block;
+    width: 14px;
+    height: 2px;
+    border-radius: 2px;
+    background: rgba(255, 255, 255, 0.24);
+  }
+  .step-bars i.on { background: var(--accent); }
+
+  /* ---------- Floating windows ---------- */
+
+  .space {
+    position: absolute;
+    inset: 0;
+    perspective: 900px;
+    z-index: 2;
+  }
+
+  .win {
+    position: absolute;
+    border-radius: 14px;
+    background: rgba(10, 14, 20, 0.66);
+    border: 1px solid var(--hair-strong);
+    backdrop-filter: blur(16px) saturate(130%);
+    -webkit-backdrop-filter: blur(16px) saturate(130%);
+    box-shadow: 0 22px 50px rgba(0, 0, 0, 0.45);
+    color: var(--text-1);
+    transform-style: preserve-3d;
+    animation: settle 900ms var(--ease) both;
+  }
+
+  .win-focus {
+    left: 7%;
+    top: 19%;
+    width: 62%;
+    border-color: rgba(98, 208, 255, 0.5);
+    transform: rotateY(-7deg) rotateX(3deg);
+    animation-delay: 80ms;
+  }
+
+  .win-back {
+    right: 5%;
+    top: 47%;
+    width: 42%;
+    transform: rotateY(-7deg) rotateX(3deg) translateZ(-60px);
+    opacity: 0.92;
+    animation-delay: 180ms;
+  }
+
+  .win-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 10px;
+    border-bottom: 1px solid var(--hair);
+  }
+
+  .grab {
+    width: 26px;
+    height: 4px;
+    border-radius: 2px;
+    background: rgba(255, 255, 255, 0.28);
+  }
+
+  .win-title {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: 11px;
+    letter-spacing: 0.02em;
+    color: rgba(238, 243, 247, 0.78);
+  }
+
+  .action {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+  .action i {
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.55);
+  }
+
+  .win-media { position: relative; padding: 8px; }
+  .win-media img {
+    display: block;
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    object-fit: cover;
+    border-radius: 8px;
+  }
+
+  .win-caption {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    padding: 8px 2px 2px;
+  }
+
+  .win-caption strong {
+    font-size: 12.5px;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+  }
+
+  .win-caption span {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: 11px;
+    color: var(--text-3);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .corner {
+    position: absolute;
+    width: 10px;
+    height: 10px;
+    border: 0 solid var(--accent);
+    opacity: 0.9;
+  }
+  .corner.bl { left: 4px; bottom: 4px; border-left-width: 1.5px; border-bottom-width: 1.5px; border-bottom-left-radius: 4px; }
+  .corner.br { right: 4px; bottom: 4px; border-right-width: 1.5px; border-bottom-width: 1.5px; border-bottom-right-radius: 4px; }
+
+  /* Small player window */
+
+  .player { padding: 9px; }
+  .player-top { display: flex; gap: 9px; align-items: center; }
+  .player-art {
+    width: 44px;
+    height: 44px;
+    border-radius: 8px;
+    overflow: hidden;
+    flex: none;
+    border: 1px solid var(--hair);
+  }
+  .player-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+  .player-meta { min-width: 0; }
+  .player-meta strong {
+    display: block;
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .player-meta span {
+    display: block;
+    margin-top: 2px;
+    font-size: 11px;
+    color: var(--text-2);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .track {
+    position: relative;
+    height: 2px;
+    margin: 10px 1px 2px;
+    border-radius: 2px;
+    background: rgba(255, 255, 255, 0.16);
+    overflow: hidden;
+  }
+  .track::before {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 38%;
+    background: var(--accent);
+    border-radius: 2px;
+  }
+
+  .player-times {
+    display: flex;
+    justify-content: space-between;
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: 11px;
+    color: var(--text-3);
+    font-variant-numeric: tabular-nums;
+    padding: 2px 1px 0;
+  }
+
+  /* Cursor dot */
+
+  .cursor {
+    position: absolute;
+    left: 61%;
+    top: 31%;
+    width: 20px;
+    height: 20px;
+    z-index: 4;
+    pointer-events: none;
+    animation: cursorIn 500ms var(--ease) 700ms both;
+  }
+  .cursor::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    border: 1px solid rgba(98, 208, 255, 0.65);
+  }
+  .cursor::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 4px;
+    height: 4px;
+    margin: -2px 0 0 -2px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+
+  /* ---------- Progressive blur seam ---------- */
+
+  .blend {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -1px;
+    height: 108px;
+    z-index: 3;
+    pointer-events: none;
+    backdrop-filter: blur(22px);
+    -webkit-backdrop-filter: blur(22px);
+    mask-image: linear-gradient(to bottom, transparent 0%, #000 72%);
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 72%);
+    background: linear-gradient(to bottom, rgba(9, 12, 17, 0) 0%, rgba(9, 12, 17, 0.55) 100%);
+  }
+
+  /* ---------- Lower half: copy ---------- */
+
+  .sheet {
+    position: relative;
+    flex: 1 1 40%;
+    min-height: 0;
+    background: var(--ink-1);
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    padding: 0 28px calc(26px + env(safe-area-inset-bottom));
+  }
+
+  .sheet::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 24px;
+    right: 24px;
+    height: 1px;
+    background: linear-gradient(to right, transparent, rgba(255, 255, 255, 0.09), transparent);
+  }
+
+  .copy { max-width: 34ch; }
+
+  h1 {
+    margin: 0;
+    font-size: clamp(30px, 8.6vw, 36px);
+    line-height: 1.08;
+    font-weight: 500;
+    letter-spacing: -0.028em;
+    color: var(--text-1);
+    text-wrap: balance;
+    animation: rise 700ms var(--ease) 60ms both;
+  }
+
+  .lede {
+    margin: 14px 0 0;
+    font-size: 14.5px;
+    line-height: 1.55;
+    color: var(--text-2);
+    animation: rise 700ms var(--ease) 130ms both;
+  }
+
+  .actions {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 12px;
+    margin-top: 24px;
+    animation: rise 700ms var(--ease) 200ms both;
+  }
+
+  .next {
+    appearance: none;
+    border: 0;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    min-height: 50px;
+    padding: 0 22px;
+    border-radius: 12px;
+    background: var(--accent);
+    color: var(--accent-ink);
+    font-family: inherit;
+    font-size: 15px;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    transition: background-color 160ms var(--ease), transform 120ms var(--ease);
+  }
+
+  .next svg { display: block; transition: transform 160ms var(--ease); }
+  .next:hover { background: #8addff; }
+  .next:hover svg { transform: translateX(2px); }
+  .next:active { transform: scale(0.985); }
+  .next:focus-visible {
+    outline: 2px solid var(--text-1);
+    outline-offset: 3px;
+  }
+
+  .privacy {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12px;
+    color: #8592a0;
+    line-height: 1.4;
+  }
+
+  .privacy svg { flex: none; color: #8592a0; }
+
+  /* ---------- Motion ---------- */
+
+  @keyframes settle {
+    from { opacity: 0; transform: rotateY(-7deg) rotateX(3deg) translateY(10px) translateZ(-30px); }
+  }
+
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(8px); }
+  }
+
+  @keyframes cursorIn {
+    from { opacity: 0; transform: scale(0.7); }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 1ms !important;
+      animation-delay: 0ms !important;
+      transition-duration: 1ms !important;
+    }
+  }
+
+  /* ---------- Mobile: the page is the phone ---------- */
+
+  @media (max-width: 560px) {
+    body { display: block; padding: 0; background: var(--ink-0); }
+    .phone {
+      width: 100vw;
+      height: 100dvh;
+      min-height: 0;
+      border-radius: 0;
+      box-shadow: none;
+    }
+  }
+
+  @media (max-height: 780px) {
+    h1 { font-size: 30px; }
+    .lede { margin-top: 12px; font-size: 14px; }
+    .actions { margin-top: 18px; gap: 10px; }
+    .next { min-height: 46px; }
+    .world { flex-basis: 56%; }
+  }
+
+  @media (max-height: 700px) {
+    h1 { font-size: 28px; }
+    .lede { margin-top: 10px; font-size: 13.5px; }
+    .actions { margin-top: 16px; }
+    .world { flex-basis: 52%; }
+  }
+</style>
+</head>
+<body>
+  <!--
+    Prototype photography (Unsplash License):
+    Room — https://unsplash.com/photos/ZEjCKGX1uU8
+    Lake — https://unsplash.com/photos/1470770841072-f978cf4d019e
+  -->
+  <main class="phone" aria-label="RealAndriod onboarding, step 1 of 3">
+
+    <section class="world" aria-label="Live camera view of the room with two floating app windows">
+      <img src="assets/passthrough-room.jpg" alt="A dim living room seen through the phone camera at dusk">
+      <div class="world-scrim"></div>
+
+      <header class="world-bar">
+        <span class="brand">
+          <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+            <path d="M2 6V3.5A1.5 1.5 0 0 1 3.5 2H6M12 2h2.5A1.5 1.5 0 0 1 16 3.5V6M16 12v2.5a1.5 1.5 0 0 1-1.5 1.5H12M6 16H3.5A1.5 1.5 0 0 1 2 14.5V12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            <circle cx="9" cy="9" r="1.6" fill="currentColor"/>
+          </svg>
+          RealAndriod
+        </span>
+
+        <span class="step">
+          <span class="step-bars" aria-hidden="true"><i class="on"></i><i></i><i></i></span>
+          1 of 3
+        </span>
+      </header>
+
+      <div class="space" aria-hidden="true">
+
+        <div class="win win-focus">
+          <div class="win-bar">
+            <span class="grab"></span>
+            <span class="win-title">Photos</span>
+            <span class="action"><i></i><i></i></span>
+          </div>
+          <div class="win-media">
+            <img src="assets/lake-cover.jpg" alt="">
+            <div class="win-caption">
+              <strong>Alpine light</strong>
+              <span>09:24</span>
+            </div>
+          </div>
+          <span class="corner bl"></span>
+          <span class="corner br"></span>
+        </div>
+
+        <div class="win win-back">
+          <div class="win-bar">
+            <span class="grab"></span>
+            <span class="win-title">Now playing</span>
+            <span class="action"><i></i><i></i></span>
+          </div>
+          <div class="player">
+            <div class="player-top">
+              <span class="player-art"><img src="assets/lake-cover.jpg" alt=""></span>
+              <span class="player-meta">
+                <strong>Night Drive</strong>
+                <span>Sable</span>
+              </span>
+            </div>
+            <div class="track"></div>
+            <div class="player-times"><span>1:12</span><span>3:04</span></div>
+          </div>
+          <span class="corner bl"></span>
+          <span class="corner br"></span>
+        </div>
+
+        <span class="cursor"></span>
+      </div>
+
+      <div class="blend" aria-hidden="true"></div>
+    </section>
+
+    <section class="sheet">
+      <div class="copy">
+        <h1>Your apps, floating in your room</h1>
+        <p class="lede">Pin any Android app as a window in the space in front of you. The camera keeps the real world in view, so you stay in the room while you browse, watch and work.</p>
+      </div>
+
+      <div class="actions">
+        <button class="next" type="button">
+          Continue
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M3 8h9M8.5 4.5 12 8l-3.5 3.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+        <span class="privacy">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <rect x="3" y="7" width="10" height="7" rx="2" stroke="currentColor" stroke-width="1.3"/>
+            <path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+          </svg>
+          Camera stays on this device
+        </span>
+      </div>
+    </section>
+
+  </main>
+</body>
+</html>

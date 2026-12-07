@@ -1,0 +1,44 @@
+{
+	"nodes":[
+		{"id":"grp_summon","type":"group","label":"Summon the launcher","x":-40,"y":-120,"width":380,"height":260},
+		{"id":"g_open_palm","type":"text","text":"Left hand fully visible\npalm facing camera\nall fingers extended\n+ head-gaze at palm","x":0,"y":-60,"width":300,"height":100},
+		{"id":"g_launcher","type":"text","text":"Palm Launcher blooms\n(vertical watch-style list)","x":0,"y":70,"width":300,"height":70},
+
+		{"id":"grp_cursor","type":"group","label":"Pointing","x":420,"y":-120,"width":380,"height":260},
+		{"id":"g_index","type":"text","text":"Right index fingertip\n→ projected onto focused\npanel / launcher / widget","x":460,"y":-60,"width":300,"height":100},
+		{"id":"g_cursor","type":"text","text":"Cursor (context-aware)\nhighlights target","x":460,"y":70,"width":300,"height":70},
+
+		{"id":"grp_pinch","type":"group","label":"Pinch = grab (context decides)","x":-40,"y":220,"width":840,"height":360},
+		{"id":"g_pinch","type":"text","text":"Pinch (thumb + index)","x":0,"y":280,"width":260,"height":70},
+		{"id":"g_click","type":"text","text":"Quick pinch-release\n→ CLICK / open app","x":0,"y":400,"width":260,"height":70},
+		{"id":"g_border","type":"text","text":"Pinch on BORDER\n→ grab corner/edge","x":300,"y":280,"width":240,"height":70},
+		{"id":"g_resize","type":"text","text":"RESIZE window","x":300,"y":400,"width":240,"height":70},
+		{"id":"g_top","type":"text","text":"Pinch on TOP BAR\n→ grab bar","x":580,"y":280,"width":240,"height":70},
+		{"id":"g_move","type":"text","text":"MOVE window","x":580,"y":400,"width":240,"height":70},
+		{"id":"g_inside","type":"text","text":"Pinch INSIDE content\n→ grab content","x":300,"y":180,"width":240,"height":70},
+		{"id":"g_scroll","type":"text","text":"SCROLL content\n(quick = click)","x":580,"y":180,"width":240,"height":70},
+
+		{"id":"grp_nav","type":"group","label":"Navigation & modes","x":940,"y":-120,"width":380,"height":760},
+		{"id":"g_back","type":"text","text":"Index slides down to\nbase of thumb\n→ BACK","x":980,"y":-60,"width":300,"height":80},
+		{"id":"g_clap","type":"text","text":"Clap both hands\ntogether\n→ HOME / overview","x":980,"y":80,"width":300,"height":80},
+		{"id":"g_theater","type":"text","text":"Pinch Play (DRM) or\nFullscreen action\n→ THEATER hand-off","x":980,"y":220,"width":300,"height":80},
+		{"id":"g_restore","type":"text","text":"Clap → restore saved\nXR scene","x":980,"y":360,"width":300,"height":80},
+		{"id":"g_chrome","type":"text","text":"Window chrome:\nthin outline · top grab bar\n2-dot action button\nbottom-2 corners = resize","x":980,"y":500,"width":300,"height":110}
+	],
+	"edges":[
+		{"id":"i1","fromNode":"g_open_palm","fromSide":"bottom","toNode":"g_launcher","toSide":"top"},
+		{"id":"i2","fromNode":"g_index","fromSide":"bottom","toNode":"g_cursor","toSide":"top"},
+		{"id":"i3","fromNode":"g_pinch","fromSide":"right","toNode":"g_click","toSide":"left"},
+		{"id":"i4","fromNode":"g_border","fromSide":"bottom","toNode":"g_resize","toSide":"top"},
+		{"id":"i5","fromNode":"g_top","fromSide":"bottom","toNode":"g_move","toSide":"top"},
+		{"id":"i6","fromNode":"g_inside","fromSide":"right","toNode":"g_scroll","toSide":"left"},
+		{"id":"i7","fromNode":"g_pinch","fromSide":"top","toNode":"g_border","toSide":"left"},
+		{"id":"i8","fromNode":"g_pinch","fromSide":"top","toNode":"g_top","toSide":"left"},
+		{"id":"i9","fromNode":"g_pinch","fromSide":"top","toNode":"g_inside","toSide":"left"},
+		{"id":"i10","fromNode":"g_cursor","fromSide":"right","toNode":"g_pinch","toSide":"left"},
+		{"id":"i11","fromNode":"g_launcher","fromSide":"right","toNode":"g_cursor","toSide":"left"},
+		{"id":"i12","fromNode":"g_theater","fromSide":"bottom","toNode":"g_restore","toSide":"top"},
+		{"id":"i13","fromNode":"g_back","fromSide":"bottom","toNode":"g_clap","toSide":"top"},
+		{"id":"i14","fromNode":"g_top","fromSide":"right","toNode":"g_chrome","toSide":"left"}
+	]
+}

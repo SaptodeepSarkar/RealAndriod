@@ -1,0 +1,42 @@
+{
+	"nodes":[
+		{"id":"071128b26a58ab8f","type":"text","text":"Camera","x":-967,"y":-300,"width":108,"height":60},
+		{"id":"4c00e57a294f547a","type":"text","text":"Gpu","x":-939,"y":-220,"width":80,"height":60},
+		{"id":"0821862aff23c426","type":"text","text":"Gyroscope","x":-996,"y":-380,"width":137,"height":60},
+		{"id":"e29fdb078d316d1a","type":"text","text":"AR ToolKit","x":-984,"y":-140,"width":125,"height":60},
+		{"id":"31d178445712baa4","type":"text","text":"Microphone","x":-998,"y":-60,"width":139,"height":60},
+		{"id":"e7aa0a4ce75ae077","type":"text","text":"Hardware","x":-740,"y":-220,"width":120,"height":60},
+		{"id":"e4dddd064c4c5cd3","type":"text","text":"Pop Up Windows","x":-985,"y":-840,"width":126,"height":72},
+		{"id":"8878143e06790ade","type":"text","text":"DRM Decoder","x":-1011,"y":-740,"width":152,"height":60},
+		{"id":"d73fac5005050619","type":"text","text":"HUD","x":-945,"y":-920,"width":86,"height":60},
+		{"id":"49f5c03789308f4c","type":"text","text":"Andriod\n","x":-760,"y":-834,"width":112,"height":60},
+		{"id":"2d5c68a285d67fc2","type":"text","text":"Netflix","x":-1145,"y":-563,"width":105,"height":60},
+		{"id":"fde81a849f551373","type":"text","text":"Spotify","x":-989,"y":-563,"width":108,"height":60},
+		{"id":"adf4473fd7c78a03","type":"text","text":"Hand Tracking","x":-1384,"y":-230,"width":161,"height":60},
+		{"id":"b613fba06f90d615","type":"text","text":"HUD: Window locking","x":-1440,"y":-330,"width":217,"height":60},
+		{"id":"f93aca64f1837d6b","type":"text","text":"Voice Commands","x":-1358,"y":-120,"width":135,"height":60},
+		{"id":"98b24f83ce8d2e6d","type":"text","text":"RealAndriod: The App\n","x":-460,"y":-503,"width":220,"height":60},
+		{"id":"401b0ea12e61b41b","type":"text","text":"See [[Ui Flow.canvas]]","x":-60,"y":-623,"width":200,"height":60}
+	],
+	"edges":[
+		{"id":"18ae082830311d54","fromNode":"0821862aff23c426","fromSide":"right","toNode":"e7aa0a4ce75ae077","toSide":"left"},
+		{"id":"80c75d7f46b36fea","fromNode":"071128b26a58ab8f","fromSide":"right","toNode":"e7aa0a4ce75ae077","toSide":"left"},
+		{"id":"ac246a7b704a1c23","fromNode":"4c00e57a294f547a","fromSide":"right","toNode":"e7aa0a4ce75ae077","toSide":"left"},
+		{"id":"a95c4cc8ab4f7c84","fromNode":"e29fdb078d316d1a","fromSide":"right","toNode":"e7aa0a4ce75ae077","toSide":"left"},
+		{"id":"62258079af1379f6","fromNode":"31d178445712baa4","fromSide":"right","toNode":"e7aa0a4ce75ae077","toSide":"left"},
+		{"id":"01f518bc0e877893","fromNode":"49f5c03789308f4c","fromSide":"left","toNode":"d73fac5005050619","toSide":"right"},
+		{"id":"c81cf35d2866fd4a","fromNode":"8878143e06790ade","fromSide":"right","toNode":"49f5c03789308f4c","toSide":"left"},
+		{"id":"f49b0151915ecaa8","fromNode":"e4dddd064c4c5cd3","fromSide":"right","toNode":"49f5c03789308f4c","toSide":"left"},
+		{"id":"643b6f35e05ca359","fromNode":"2d5c68a285d67fc2","fromSide":"top","toNode":"8878143e06790ade","toSide":"bottom"},
+		{"id":"f4975990f8ef1eed","fromNode":"fde81a849f551373","fromSide":"top","toNode":"8878143e06790ade","toSide":"bottom"},
+		{"id":"53c292c6b61a7283","fromNode":"adf4473fd7c78a03","fromSide":"right","toNode":"4c00e57a294f547a","toSide":"left"},
+		{"id":"f0a7baed21e73376","fromNode":"071128b26a58ab8f","fromSide":"left","toNode":"adf4473fd7c78a03","toSide":"right"},
+		{"id":"695b191ff18fa40d","fromNode":"b613fba06f90d615","fromSide":"right","toNode":"0821862aff23c426","toSide":"left"},
+		{"id":"3469fa286fca523d","fromNode":"071128b26a58ab8f","fromSide":"left","toNode":"b613fba06f90d615","toSide":"right"},
+		{"id":"883344e0c1a0cba3","fromNode":"e29fdb078d316d1a","fromSide":"left","toNode":"b613fba06f90d615","toSide":"right"},
+		{"id":"7b7584d0a2e3de56","fromNode":"f93aca64f1837d6b","fromSide":"right","toNode":"31d178445712baa4","toSide":"left"},
+		{"id":"a26d0f9d1ee3c669","fromNode":"e7aa0a4ce75ae077","fromSide":"right","toNode":"98b24f83ce8d2e6d","toSide":"left"},
+		{"id":"233f0a28b9fae0b4","fromNode":"49f5c03789308f4c","fromSide":"right","toNode":"98b24f83ce8d2e6d","toSide":"left"},
+		{"id":"0fbc627073feb65a","fromNode":"98b24f83ce8d2e6d","fromSide":"right","toNode":"401b0ea12e61b41b","toSide":"left"}
+	]
+}

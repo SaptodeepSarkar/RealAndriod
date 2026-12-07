@@ -1,0 +1,30 @@
+{
+	"nodes":[
+		{"id":"ui_launch","type":"text","text":"App Launch","x":0,"y":0,"width":160,"height":60},
+		{"id":"ui_camperm","type":"text","text":"Camera Permission\n(blocking)","x":220,"y":0,"width":180,"height":60},
+		{"id":"ui_p1","type":"text","text":"OnBoarding P1\nFeatures / XR","x":460,"y":-120,"width":180,"height":70},
+		{"id":"ui_p2","type":"text","text":"OnBoarding P2\nHand Tracking","x":460,"y":0,"width":180,"height":70},
+		{"id":"ui_p3","type":"text","text":"OnBoarding P3\nPermissions (no dead ends)","x":460,"y":120,"width":180,"height":80},
+		{"id":"ui_greet","type":"text","text":"[[Greetings]]\nRotate to landscape\n+ put in headset","x":720,"y":0,"width":220,"height":90},
+		{"id":"ui_xr","type":"text","text":"XR Scene\n(torso-anchored windows)","x":1000,"y":0,"width":240,"height":80},
+		{"id":"ui_launcher","type":"text","text":"Palm Launcher\n(left open palm + gaze)","x":1000,"y":180,"width":220,"height":80},
+		{"id":"ui_panel","type":"text","text":"Focused Window\n(outline + chrome)","x":1000,"y":340,"width":220,"height":80},
+		{"id":"ui_overview","type":"text","text":"Overview\n(clap = home)","x":1000,"y":-160,"width":220,"height":70},
+		{"id":"ui_theater","type":"text","text":"Theater\n(real app fullscreen\nbehind lenses)","x":1320,"y":340,"width":240,"height":90},
+		{"id":"ui_settings","type":"text","text":"2D Settings\n(Compose)","x":720,"y":-180,"width":180,"height":60}
+	],
+	"edges":[
+		{"id":"f1","fromNode":"ui_launch","fromSide":"right","toNode":"ui_camperm","toSide":"left"},
+		{"id":"f2","fromNode":"ui_camperm","fromSide":"right","toNode":"ui_p1","toSide":"left"},
+		{"id":"f3","fromNode":"ui_p1","fromSide":"bottom","toNode":"ui_p2","toSide":"top"},
+		{"id":"f4","fromNode":"ui_p2","fromSide":"bottom","toNode":"ui_p3","toSide":"top"},
+		{"id":"f5","fromNode":"ui_p3","fromSide":"right","toNode":"ui_greet","toSide":"left"},
+		{"id":"f6","fromNode":"ui_greet","fromSide":"right","toNode":"ui_xr","toSide":"left"},
+		{"id":"f7","fromNode":"ui_xr","fromSide":"bottom","toNode":"ui_launcher","toSide":"top"},
+		{"id":"f8","fromNode":"ui_launcher","fromSide":"bottom","toNode":"ui_panel","toSide":"top"},
+		{"id":"f9","fromNode":"ui_panel","fromSide":"right","toNode":"ui_theater","toSide":"left"},
+		{"id":"f10","fromNode":"ui_theater","fromSide":"top","toNode":"ui_xr","toSide":"bottom"},
+		{"id":"f11","fromNode":"ui_xr","fromSide":"top","toNode":"ui_overview","toSide":"bottom"},
+		{"id":"f12","fromNode":"ui_xr","fromSide":"left","toNode":"ui_settings","toSide":"right"}
+	]
+}

@@ -1,0 +1,57 @@
+{
+	"nodes":[
+		{"id":"grp_hw","type":"group","label":"Hardware (phone in Cardboard)","x":-40,"y":-80,"width":320,"height":560},
+		{"id":"hw_cam","type":"text","text":"Back Camera\n(CameraX)","x":0,"y":0,"width":220,"height":70},
+		{"id":"hw_gyro","type":"text","text":"Gyro / IMU\n(GAME_ROTATION_VECTOR)","x":0,"y":110,"width":220,"height":70},
+		{"id":"hw_gpu","type":"text","text":"GPU\n(Adreno 810)","x":0,"y":220,"width":220,"height":70},
+		{"id":"hw_screen","type":"text","text":"Phone screen\n(stereo split)","x":0,"y":330,"width":220,"height":70},
+
+		{"id":"grp_input","type":"group","label":"Perception","x":360,"y":-80,"width":300,"height":700},
+		{"id":"cam_pipe","type":"text","text":"Passthrough\nSurfaceTexture (OES)","x":380,"y":0,"width":240,"height":70},
+		{"id":"hands","type":"text","text":"Hand Tracking\n(MediaPipe, on-demand)","x":380,"y":110,"width":240,"height":70},
+		{"id":"track","type":"text","text":"TrackingProvider\nARCore | IMU fallback","x":380,"y":220,"width":240,"height":70},
+		{"id":"capture","type":"text","text":"Capture\nVirtualDisplay |\nMediaProjection (14+)","x":380,"y":330,"width":240,"height":84},
+		{"id":"apps","type":"text","text":"Installed apps\n(PackageManager)","x":380,"y":470,"width":240,"height":70},
+
+		{"id":"grp_core","type":"group","label":"Core","x":740,"y":-80,"width":320,"height":760},
+		{"id":"scene","type":"text","text":"Scene Manager\nSpatialGraph + Snapshot\n(torso-anchored)","x":760,"y":220,"width":260,"height":84},
+		{"id":"render","type":"text","text":"OpenGL ES\nStereo Renderer\n+ ATW timewarp","x":760,"y":0,"width":260,"height":84},
+		{"id":"panel","type":"text","text":"Panel Compositor\napp texture → quad","x":760,"y":340,"width":260,"height":70},
+		{"id":"launcher","type":"text","text":"Palm Launcher\n(vertical list)","x":760,"y":470,"width":260,"height":70},
+		{"id":"chrome","type":"text","text":"Window Chrome\noutline · top bar ·\n2-dot action · corners","x":760,"y":580,"width":260,"height":84},
+
+		{"id":"grp_action","type":"group","label":"Action & Modes","x":1140,"y":-80,"width":340,"height":760},
+		{"id":"input","type":"text","text":"Input Router\ncursor · pinch · back · clap","x":1160,"y":160,"width":280,"height":84},
+		{"id":"a11y","type":"text","text":"AccessibilityService\nInjector (taps/scroll/back)","x":1160,"y":300,"width":280,"height":84},
+		{"id":"theater","type":"text","text":"Theater Controller\nsnapshot → fullscreen → restore","x":1160,"y":440,"width":280,"height":84},
+		{"id":"media","type":"text","text":"MediaSession Listener\n(NotificationListener)","x":1160,"y":580,"width":280,"height":84},
+		{"id":"perms","type":"text","text":"Permissions & Onboarding\n(no dead ends)","x":1160,"y":0,"width":280,"height":84}
+	],
+	"edges":[
+		{"id":"e1","fromNode":"hw_cam","fromSide":"right","toNode":"cam_pipe","toSide":"left"},
+		{"id":"e2","fromNode":"hw_cam","fromSide":"right","toNode":"hands","toSide":"left"},
+		{"id":"e3","fromNode":"hw_cam","fromSide":"right","toNode":"track","toSide":"left"},
+		{"id":"e4","fromNode":"hw_gyro","fromSide":"right","toNode":"track","toSide":"left"},
+		{"id":"e5","fromNode":"hw_gpu","fromSide":"right","toNode":"render","toSide":"left"},
+		{"id":"e6","fromNode":"hw_screen","fromSide":"right","toNode":"render","toSide":"left"},
+		{"id":"e7","fromNode":"cam_pipe","fromSide":"right","toNode":"render","toSide":"left"},
+		{"id":"e8","fromNode":"track","fromSide":"right","toNode":"scene","toSide":"left"},
+		{"id":"e9","fromNode":"hands","fromSide":"right","toNode":"input","toSide":"left"},
+		{"id":"e10","fromNode":"capture","fromSide":"right","toNode":"panel","toSide":"left"},
+		{"id":"e11","fromNode":"panel","fromSide":"top","toNode":"scene","toSide":"bottom"},
+		{"id":"e12","fromNode":"apps","fromSide":"right","toNode":"launcher","toSide":"left"},
+		{"id":"e13","fromNode":"launcher","fromSide":"top","toNode":"scene","toSide":"bottom"},
+		{"id":"e14","fromNode":"scene","fromSide":"top","toNode":"render","toSide":"bottom"},
+		{"id":"e15","fromNode":"input","fromSide":"left","toNode":"scene","toSide":"right"},
+		{"id":"e16","fromNode":"input","fromSide":"left","toNode":"chrome","toSide":"right"},
+		{"id":"e17","fromNode":"input","fromSide":"right","toNode":"a11y","toSide":"left"},
+		{"id":"e18","fromNode":"a11y","fromSide":"left","toNode":"capture","toSide":"right"},
+		{"id":"e19","fromNode":"media","fromSide":"left","toNode":"theater","toSide":"right"},
+		{"id":"e20","fromNode":"theater","fromSide":"left","toNode":"scene","toSide":"right"},
+		{"id":"e21","fromNode":"theater","fromSide":"left","toNode":"capture","toSide":"right"},
+		{"id":"e22","fromNode":"perms","fromSide":"left","toNode":"capture","toSide":"right"},
+		{"id":"e23","fromNode":"perms","fromSide":"left","toNode":"hands","toSide":"right"},
+		{"id":"e24","fromNode":"chrome","fromSide":"right","toNode":"input","toSide":"left"},
+		{"id":"e25","fromNode":"capture","fromSide":"bottom","toNode":"apps","toSide":"top"}
+	]
+}
