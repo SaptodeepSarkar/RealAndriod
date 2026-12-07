@@ -1,4 +1,9 @@
+const fs = require('node:fs');
 const { defineConfig } = require('@playwright/test');
+
+const systemChromium =
+  process.env.CHROMIUM_PATH ||
+  (fs.existsSync('/usr/bin/chromium') ? '/usr/bin/chromium' : undefined);
 
 module.exports = defineConfig({
   testDir: './tests',
@@ -10,7 +15,7 @@ module.exports = defineConfig({
     deviceScaleFactor: 1,
     reducedMotion: 'reduce',
     launchOptions: {
-      executablePath: '/usr/bin/chromium',
+      ...(systemChromium ? { executablePath: systemChromium } : {}),
       args: ['--no-sandbox'],
     },
   },

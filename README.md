@@ -86,8 +86,9 @@ npm test        # Playwright: layout, assets, contrast, touch targets, motion
 npm run serve   # http://localhost:8000/onboarding-phase-1.html
 ```
 
-The tests use the system Chromium at `/usr/bin/chromium`. On the reference phone, serve the page
-and open it through `adb reverse`:
+The tests use the system Chromium at `/usr/bin/chromium` when present; set `CHROMIUM_PATH` to
+override it, or run `npx playwright install chromium` on a machine without Chromium. On the
+reference phone, serve the page and open it through `adb reverse`:
 
 ```bash
 adb reverse tcp:8000 tcp:8000
