@@ -3,3 +3,18 @@ test-results/
 playwright-report/
 blob-report/
 .DS_Store
+
+# Android
+local.properties
+.gradle/
+build/
+app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.iml
+.idea/
+
+# Local XR diagnostics scratch
+xr_diagnostics/
+xr_answers.md

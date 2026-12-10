@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">RealAndriod</string>
+    <string name="accessibility_service_description">RealAndriod uses accessibility gestures to tap, scroll and go back inside apps shown in your XR workspace. Nothing is sent off the device.</string>
+    <string name="capture_channel_name">Scene capture</string>
+    <string name="capture_channel_description">Keeps a capture session alive while testing floating app windows.</string>
+    <string name="capture_notification_title">RealAndriod is capturing an app</string>
+    <string name="capture_notification_body">Tap to return to the Phase 0 harness.</string>
+</resources>

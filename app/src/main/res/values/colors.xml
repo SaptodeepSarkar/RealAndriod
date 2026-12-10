@@ -1,0 +1,10 @@
+<resources>
+    <color name="ink_0">#05070A</color>
+    <color name="ink_1">#090C11</color>
+    <color name="ink_2">#11161D</color>
+    <color name="accent">#62D0FF</color>
+    <color name="accent_ink">#04141C</color>
+    <color name="text_1">#EEF3F7</color>
+    <color name="text_2">#A4AFBB</color>
+    <color name="launcher_background">#05070A</color>
+</resources>

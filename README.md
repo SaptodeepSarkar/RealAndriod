@@ -38,9 +38,9 @@ Adreno 810, 8 GB RAM, 6.78" 1.5K AMOLED). Designed to degrade gracefully on olde
 | 2 | Hardware | Phone in passive Cardboard shell; back-camera passthrough |
 | 3 | Rendering | **Native Kotlin + OpenGL ES** (battery-first, lowest latency) |
 | 4 | Motion-to-photon budget | **< 70–80 ms** |
-| 5 | Head tracking | 3DoF gyro |
-| 6 | Panel anchoring | **Torso-anchored**: follow body motion, ignore head rotation |
-| 7 | Torso translation | **ARCore if certified, smoothed IMU fallback** |
+| 5 | Head tracking | **ARCore 6DoF** with gyro fusion; IMU 3DoF fallback |
+| 6 | Panel anchoring | **World-locked SE(3) poses** (Cartesian, per-window) |
+| 7 | Torso translation | ARCore if certified, IMU fallback (no faked translation) |
 | 8 | Hand tracking | **MediaPipe Hand Landmarker, on-demand** (off in theater/idle) |
 | 9 | Real app rendering | Freeform/VirtualDisplay capture → texture on a 3D panel |
 | 10 | Real app input | **AccessibilityService gesture injection** (sideload-only) |
@@ -66,6 +66,7 @@ Adreno 810, 8 GB RAM, 6.78" 1.5K AMOLED). Designed to degrade gracefully on olde
 | [`SPEC.md`](SPEC.md) | Technical specification: architecture, rendering, tracking, capture, input, perf/battery |
 | [`ANDROID_APIS.md`](ANDROID_APIS.md) | Every Android API/permission used, why, and gotchas |
 | [`ROADMAP.md`](ROADMAP.md) | Phased build plan for a solo part-time developer |
+| [`HANDOFF.md`](HANDOFF.md) | **Start here for implementation** — full Q&A, Kotlin setup, APIs, Phase 0 spikes |
 | [`SOURCE_NOTES.md`](SOURCE_NOTES.md) | Links back to the design notes vault (`Agents Memory/RealAndriod`) |
 | `docs/Workflow/App Requirement.canvas` | Existing system requirement graph (source) |
 | `docs/Workflow/System Architecture.canvas` | Engine/layer architecture graph |
@@ -111,6 +112,15 @@ whole workspace is right where you left it.
 
 ## Status
 
-Pre-implementation. This repository holds **design + specs** plus the **Phase 1 onboarding
-prototype**. See `ROADMAP.md` for the build order, which starts with a feasibility spike
-(VirtualDisplay capture + Accessibility injection on the Nord CE6) before any native UI work.
+The native XR shell is implemented in `app/`: ARCore 6DoF tracking with gyro fusion, a persistent
+software world frame, world-locked windows with per-window app hosting, a package-manager app
+catalogue, a palm-attached 3D launcher, and a mono-first OpenGL renderer with optional stereo and
+lens distortion. Build and unit tests:
+
+```bash
+JAVA_HOME=<jdk-21> ./gradlew :app:assembleDebug :app:testDebugUnitTest
+```
+
+The reference study and module-by-module design are in
+[`docs/XR_REFERENCE_ANALYSIS.md`](docs/XR_REFERENCE_ANALYSIS.md). The onboarding prototype remains
+under `docs/Ui/`.
