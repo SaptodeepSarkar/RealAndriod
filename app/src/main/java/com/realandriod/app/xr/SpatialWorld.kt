@@ -209,6 +209,9 @@ object SpatialWorld {
     @Volatile
     private var started: Boolean = false
 
+    /** True once ARCore has established the origin for this session. */
+    private var arcoreOriginEstablished: Boolean = false
+
     /** Latest source reported by [TrackingService]; kept for diagnostics. */
     val source: TrackingSource get() = TrackingService.source
 
@@ -217,11 +220,23 @@ object SpatialWorld {
         if (started) return
         started = true
         origin.reset()
+        arcoreOriginEstablished = false
         _worldFrame.value = origin.current
         TrackingService.start(context, object : TrackingService.TrackingListener {
             override fun onPoseUpdate(pose: XrPose) {
-                val frame = origin.ingest(pose, TrackingService.source, pose.timestampNs)
-                _worldFrame.value = frame
+                synchronized(this@SpatialWorld) {
+                    val source = TrackingService.source
+                    // If ARCore takes over from the IMU fallback for the first time in this
+                    // session, re-seat the world so the first real 6DoF pose is the origin instead
+                    // of carrying the IMU's start offset. Later dropouts keep the origin, because
+                    // moving it would drag every world-locked window with the user.
+                    if (source == TrackingSource.ARCORE && !arcoreOriginEstablished) {
+                        origin.reset()
+                        arcoreOriginEstablished = true
+                    }
+                    val frame = origin.ingest(pose, source, pose.timestampNs)
+                    _worldFrame.value = frame
+                }
             }
 
             override fun onTrackingAvailable(available: Boolean) {
@@ -236,6 +251,7 @@ object SpatialWorld {
         started = false
         runCatching { TrackingService.stop() }
         origin.reset()
+        arcoreOriginEstablished = false
         _worldFrame.value = origin.current
     }
 
