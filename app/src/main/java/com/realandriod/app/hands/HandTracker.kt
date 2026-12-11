@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.os.SystemClock
+import android.util.Log
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import com.google.mediapipe.framework.image.BitmapImageBuilder
@@ -131,6 +132,7 @@ class HandAnalyzer(
 
     private val fpsCounter = FpsCounter()
     private var lastProcessedMs = 0L
+    private var lastLogMs = 0L
 
     override fun analyze(image: ImageProxy) {
         // A frame already queued when the pipeline is torn down must not reach a closed tracker.
@@ -139,8 +141,9 @@ class HandAnalyzer(
             return
         }
         val now = SystemClock.elapsedRealtime()
-        // Cap inference at ~30 fps even when the camera delivers faster. The landmarker is the
-        // expensive part; skipping frames it would only throw away saves battery and heat.
+        // Cap inference at the hand target rate even when the camera delivers faster. The
+        // landmarker is the expensive part; skipping frames it would only throw away saves
+        // battery and heat.
         if (now - lastProcessedMs < MIN_FRAME_INTERVAL_MS) {
             image.close()
             return
@@ -152,6 +155,7 @@ class HandAnalyzer(
             try {
                 val frame = tracker.detect(bitmap, rotation, now)
                 HandState.publishFrame(frame)
+                logTimings(bitmap.width, bitmap.height, frame.inferenceMs)
             } finally {
                 bitmap.recycle()
             }
@@ -166,7 +170,19 @@ class HandAnalyzer(
         }
     }
 
+    /** Logs one line a second so inference cost is visible in logcat. */
+    private fun logTimings(width: Int, height: Int, inferenceMs: Double) {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastLogMs < 1_000L) return
+        lastLogMs = now
+        Log.d(
+            "RealAndriod/Hands",
+            "camera hands ${width}x$height infer=${"%.1f".format(inferenceMs)}ms",
+        )
+    }
+
     private companion object {
-        const val MIN_FRAME_INTERVAL_MS = 33L
+        /** Target 12 hand updates per second. */
+        const val MIN_FRAME_INTERVAL_MS = 83L
     }
 }

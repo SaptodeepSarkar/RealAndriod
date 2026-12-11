@@ -24,6 +24,11 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
+            // Side-loaded release build: not debuggable, so ART compiles the CPU-heavy Kotlin
+            // (YUV conversion, tracking math) instead of running much of it in the interpreter.
+            // Signed with the debug key so `installRelease` works without a separate keystore.
+            isDebuggable = false
+            signingConfig = signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
