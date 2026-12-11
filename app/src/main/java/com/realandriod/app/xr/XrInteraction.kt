@@ -195,17 +195,12 @@ class XrInteraction(
     }
 
     /**
-     * Returns the right hand, or null when only the left hand is visible. If MediaPipe returned no
-     * labels at all (older model/empty classification) fall back to the first hand so tracking
-     * still works.
+     * Returns the right hand, or null when only the left hand is visible. Selection logic lives
+     * in [HandSelection] so it can be unit tested.
      */
     private fun pointerHand(frame: HandDetectionFrame): List<HandPoint>? {
-        val labelled = frame.hands.indices.firstOrNull { index ->
-            frame.handedness.getOrNull(index) == "Right"
-        }
-        if (labelled != null) return frame.hands.getOrNull(labelled)
-        val hasAnyLabel = frame.handedness.any { it.isNotBlank() }
-        return if (hasAnyLabel) null else frame.hands.firstOrNull()
+        val index = HandSelection.rightHandIndex(frame.handedness) ?: return null
+        return frame.hands.getOrNull(index)
     }
 
     /** Ray from the head through a hand landmark, using the camera's vertical FOV. */

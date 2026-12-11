@@ -3,11 +3,14 @@ package com.realandriod.app.xr
 import android.content.Context
 import android.graphics.SurfaceTexture
 import android.util.Log
+import android.util.Size
 import android.view.Surface
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.core.SurfaceRequest
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.lifecycle.LifecycleOwner
 import com.realandriod.app.hands.HandAnalyzer
@@ -135,6 +138,19 @@ class CameraXrBinder(
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
                 .setTargetRotation(rotation)
+                // Hand landmarks are low resolution. A smaller analysis frame makes the per-frame
+                // YUV->RGBA->Bitmap conversions 4x cheaper without affecting the passthrough,
+                // which stays on the independent Preview stream.
+                .setResolutionSelector(
+                    ResolutionSelector.Builder()
+                        .setResolutionStrategy(
+                            ResolutionStrategy(
+                                Size(640, 480),
+                                ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
+                            ),
+                        )
+                        .build(),
+                )
                 .build()
                 .apply { setAnalyzer(analysisExecutor!!, HandAnalyzer(handTracker)) }
 

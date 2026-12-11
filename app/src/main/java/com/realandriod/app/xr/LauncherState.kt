@@ -83,12 +83,19 @@ object LauncherState {
     private const val SHOW_FRAMES = 2
     private const val HIDE_AFTER_MS = 350L
 
-    fun setApps(apps: List<AppEntry>) {
-        columns = chooseColumns(apps.size)
+    /**
+     * Publishes the app list and its prebuilt texture. Callers build the bitmap off the main
+     * thread (it can be tens of megabytes for a full app drawer) and pass it in.
+     */
+    fun setApps(apps: List<AppEntry>, columns: Int, bitmap: Bitmap?) {
+        this.columns = columns
         _apps.value = apps
-        _bitmap.value = LauncherTextureBuilder.build(apps, columns)
+        _bitmap.value = bitmap
         _highlighted.value = -1
     }
+
+    /** Columns the grid uses for [count] apps. */
+    fun columnsFor(count: Int): Int = chooseColumns(count)
 
     private fun chooseColumns(count: Int): Int = when {
         count <= 9 -> 3
@@ -201,7 +208,7 @@ object LauncherState {
     private fun isLeftHand(frame: HandDetectionFrame, index: Int): Boolean {
         // MediaPipe labels are the subject's own hands, so this needs no mirror correction and no
         // wrist-position guess (that guess is what let a right hand on the left side open it).
-        return frame.handedness.getOrNull(index) == "Left"
+        return HandSelection.isLeft(frame.handedness, index)
     }
 
     /** Maps normalized launcher-surface coordinates to an app index, or -1. */

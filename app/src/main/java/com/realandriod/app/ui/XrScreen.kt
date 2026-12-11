@@ -1,6 +1,7 @@
 package com.realandriod.app.ui
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.SurfaceTexture
 import android.view.Surface
@@ -59,6 +60,7 @@ import androidx.compose.foundation.layout.width
 import com.realandriod.app.xr.CameraXrBinder
 import com.realandriod.app.xr.DrmApps
 import com.realandriod.app.xr.LauncherState
+import com.realandriod.app.xr.LauncherTextureBuilder
 import com.realandriod.app.xr.SpatialWindowManager
 import com.realandriod.app.xr.SpatialWorld
 import com.realandriod.app.xr.StereoRenderer
@@ -68,6 +70,7 @@ import com.realandriod.app.xr.XrState
 import com.realandriod.app.xr.XrView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -187,7 +190,9 @@ fun XrScreen(onExit: () -> Unit) {
         awaitCancellation()
     }
 
-    // Discover the full launchable app catalogue once, with icons, off the main thread.
+    // Discover the full launchable app catalogue once, with icons, off the main thread. The icon
+    // grid texture is large, so it is built on a worker too; doing that on the main thread froze
+    // the shell on devices with a full app drawer.
     LaunchedEffect(Unit) {
         val bridge = AndroidAppBridge(context)
         val apps = withContext(Dispatchers.IO) {
@@ -195,51 +200,27 @@ fun XrScreen(onExit: () -> Unit) {
                 entry.copy(icon = bridge.icon(entry.packageName, 128))
             }
         }
-        LauncherState.setApps(apps)
+        val columns = LauncherState.columnsFor(apps.size)
+        val bitmap = withContext(Dispatchers.IO) {
+            LauncherTextureBuilder.build(apps, columns)
+        }
+        LauncherState.setApps(apps, columns, bitmap)
         XrState.setStatus("${apps.size} apps ready — open a palm to launch")
     }
 
-    // Hand tracking → interaction loop.
+    // Hand tracking → interaction loop. Collection runs on a worker dispatcher: the per-frame
+    // hit tests and launcher math on the main thread starved Compose and the GL surface whenever
+    // hands entered the frame.
     LaunchedEffect(Unit) {
         val interaction = XrInteraction(
             context = context,
             scope = scope,
-            onLaunchApp = { packageName ->
-                val label = LauncherState.apps.value
-                    .firstOrNull { it.packageName == packageName }?.label ?: packageName
-                if (DrmApps.isDrm(packageName)) {
-                    // DRM surfaces cannot be captured. Hand off to the real phone display instead
-                    // of spawning a panel that would render black.
-                    val component = context.packageManager
-                        .getLaunchIntentForPackage(packageName)?.component
-                    if (component == null) {
-                        XrState.setStatus("No launchable activity for $label")
-                    } else {
-                        XrState.setStatus("Theater: $label")
-                        scope.launch {
-                            PrivilegeBridge.shell(
-                                "am start -n ${component.flattenToShortString()}",
-                            ).onFailure {
-                                XrState.setStatus("Theater failed: ${it.message}")
-                            }
-                        }
-                    }
-                    return@XrInteraction
-                }
-                val head = SpatialWorld.worldFrame.value.headPose
-                val window = SpatialWindowManager.spawnInFront(packageName, label, head)
-                HostedDisplayController.hostToImageReader(
-                    context = context,
-                    panelId = window.id,
-                    packageName = packageName,
-                    width = StereoRenderer.DISPLAY_WIDTH,
-                    height = StereoRenderer.DISPLAY_HEIGHT,
-                )
-                XrState.setStatus("Launching $label…")
-            },
+            onLaunchApp = { packageName -> scope.launch { launchApp(context, packageName) } },
         )
-        HandState.frame.collect { frame ->
-            if (frame != null) interaction.onHandFrame(frame)
+        withContext(Dispatchers.Default) {
+            HandState.frame.collect { frame ->
+                if (frame != null) interaction.onHandFrame(frame)
+            }
         }
     }
 
@@ -255,23 +236,37 @@ fun XrScreen(onExit: () -> Unit) {
         }
     }
 
-    val pointer by XrState.pointer.collectAsStateWithLifecycle()
     val status by XrState.status.collectAsStateWithLifecycle()
     val hostedPackage by HostedDisplayState.packageName.collectAsStateWithLifecycle()
-    val handFps by HandState.fps.collectAsStateWithLifecycle()
     val bridgeStatus by PrivilegeBridge.status.collectAsStateWithLifecycle()
-    val trackingSource by SpatialWorld.worldFrame.collectAsStateWithLifecycle()
+
+    // Sample the HUD at 4 Hz instead of collecting tracking/pointer as Compose state. Those flows
+    // update at the sensor and hand rates, so subscribing to them recomposed this whole screen
+    // dozens of times per second and fought the GL thread.
+    var hud by remember { mutableStateOf(HudSample()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val frame = SpatialWorld.worldFrame.value
+            hud = HudSample(
+                pointer = XrState.pointer.value,
+                handFps = HandState.fps.value,
+                trackingLabel = frame.source.name,
+                tracking = frame.isTracking,
+            )
+            delay(HUD_SAMPLE_MS)
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
 
         StatusHud(
             status = status,
-            handFps = handFps,
+            handFps = hud.handFps,
             hostedPackage = hostedPackage,
-            trackingLabel = trackingSource.source.name,
-            tracking = trackingSource.isTracking,
-            pointer = pointer,
+            trackingLabel = hud.trackingLabel,
+            tracking = hud.tracking,
+            pointer = hud.pointer,
             modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
         )
 
@@ -322,6 +317,55 @@ fun XrScreen(onExit: () -> Unit) {
         }
     }
 }
+
+/**
+ * Launches [packageName]. DRM apps hand off to the phone's real display (Theater); everything
+ * else is hosted as a floating XR panel.
+ */
+private suspend fun launchApp(context: Context, packageName: String) {
+    val label = LauncherState.apps.value
+        .firstOrNull { it.packageName == packageName }?.label ?: packageName
+    if (DrmApps.isDrm(packageName)) {
+        // DRM surfaces cannot be captured. Hand off to the real phone display instead of spawning
+        // a panel that would render black.
+        val component = context.packageManager
+            .getLaunchIntentForPackage(packageName)?.component
+        if (component == null) {
+            XrState.setStatus("No launchable activity for $label")
+        } else {
+            XrState.setStatus("Theater: $label")
+            PrivilegeBridge.shell("am start -n ${component.flattenToShortString()}").onFailure {
+                XrState.setStatus("Theater failed: ${it.message}")
+            }
+        }
+        return
+    }
+    // Creating the VirtualDisplay and launching on it can take tens of milliseconds; keep it off
+    // the main thread so a launch does not freeze the shell.
+    withContext(Dispatchers.IO) {
+        val head = SpatialWorld.worldFrame.value.headPose
+        val window = SpatialWindowManager.spawnInFront(packageName, label, head)
+        HostedDisplayController.hostToImageReader(
+            context = context,
+            panelId = window.id,
+            packageName = packageName,
+            width = StereoRenderer.DISPLAY_WIDTH,
+            height = StereoRenderer.DISPLAY_HEIGHT,
+        )
+        XrState.setStatus("Launching $label…")
+    }
+}
+
+/** How often the HUD is allowed to recompose. */
+private const val HUD_SAMPLE_MS = 250L
+
+/** Low-frequency copy of the live tracking/pointer state for the on-screen HUD. */
+private data class HudSample(
+    val pointer: com.realandriod.app.xr.PointerState = com.realandriod.app.xr.PointerState(),
+    val handFps: Float = 0f,
+    val trackingLabel: String = "NONE",
+    val tracking: Boolean = false,
+)
 
 @Composable
 private fun StatusHud(

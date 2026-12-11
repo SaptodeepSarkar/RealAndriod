@@ -26,9 +26,6 @@ private const val ARCORE_TIMEOUT_NS = 300_000_000L
 /** Weight of the gravity-derived tilt correction applied per accelerometer sample. */
 private const val TILT_CORRECTION_ALPHA = 0.08f
 
-/** Accelerometer samples this far from 1g are treated as motion and ignored for tilt. */
-private const val ACCEL_GRAVITY_TOLERANCE = 1.5f
-
 /** Upper bound on the integrated time step, so a stalled sensor thread cannot spin the world. */
 private const val MAX_STEP_SECONDS = 0.05f
 
@@ -364,19 +361,11 @@ object TrackingService {
      */
     private fun applyTiltCorrectionLocked() {
         if (!hasAccel) return
-        val measured = accel
-        val length = measured.length()
-        // Reject samples that include real linear acceleration (walking, hand movement): feeding
-        // them in tilts the world. Accept only near-gravity samples.
-        if (!length.isFinite() || abs(length - 9.81f) > ACCEL_GRAVITY_TOLERANCE) return
-        val measuredUpBody = Vector3(measured.x / length, measured.y / length, measured.z / length)
-        val estimatedUpBody = gyroRotation.conjugate() * Vector3(0f, 1f, 0f)
-        val correction = rotationFromTo(estimatedUpBody, measuredUpBody) ?: return
-        // `correction` maps estimated -> measured in the body frame, so it must be applied as the
-        // *inverse* on the right: q' = q * R^-1. Applying q * R rotated the estimate away from
-        // gravity by twice the error, which is what made the whole world visibly sway.
-        val corrected = XrTransforms.normalize(gyroRotation * correction.conjugate())
-        gyroRotation = XrTransforms.slerp(gyroRotation, corrected, TILT_CORRECTION_ALPHA)
+        gyroRotation = TiltCorrection.apply(
+            gyroRotation,
+            accel,
+            TILT_CORRECTION_ALPHA,
+        ) ?: return
     }
 
     private fun publishLocked(
@@ -400,40 +389,5 @@ object TrackingService {
         val half = magnitude * 0.5f
         val s = sin(half) / magnitude
         return Quaternion(gx * s, gy * s, gz * s, cos(half))
-    }
-
-    /** Shortest-arc quaternion rotating [from] to [to]; null when either vector is degenerate. */
-    private fun rotationFromTo(from: Vector3, to: Vector3): Quaternion? {
-        val a = normalizeOrNull(from) ?: return null
-        val b = normalizeOrNull(to) ?: return null
-        val dot = (a.x * b.x + a.y * b.y + a.z * b.z).coerceIn(-1f, 1f)
-        if (dot > 0.999999f) return Quaternion.identity()
-        if (dot < -0.999999f) {
-            // Antiparallel: any perpendicular axis gives a 180 degree rotation.
-            val axis = if (abs(a.x) < 0.9f) Vector3(1f, 0f, 0f) else Vector3(0f, 1f, 0f)
-            val perp = normalizeOrNull(
-                Vector3(
-                    a.y * axis.z - a.z * axis.y,
-                    a.z * axis.x - a.x * axis.z,
-                    a.x * axis.y - a.y * axis.x,
-                ),
-            ) ?: return null
-            return Quaternion(perp.x, perp.y, perp.z, 0f)
-        }
-        val cross = Vector3(
-            a.y * b.z - a.z * b.y,
-            a.z * b.x - a.x * b.z,
-            a.x * b.y - a.y * b.x,
-        )
-        val s = sqrt((1f + dot) * 2f)
-        return XrTransforms.normalize(
-            Quaternion(cross.x / s, cross.y / s, cross.z / s, s * 0.5f),
-        )
-    }
-
-    private fun normalizeOrNull(v: Vector3): Vector3? {
-        val length = v.length()
-        if (!length.isFinite() || length < 1e-6f) return null
-        return Vector3(v.x / length, v.y / length, v.z / length)
     }
 }

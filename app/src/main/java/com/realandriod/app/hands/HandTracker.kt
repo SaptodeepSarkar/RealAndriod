@@ -26,6 +26,9 @@ class HandTracker(context: Context) {
     private val lock = Any()
     private var closed = false
 
+    /** Reused across frames; allocating a Matrix per frame was needless churn. */
+    private val rotationMatrix = Matrix()
+
     private val landmarker: HandLandmarker = HandLandmarker.createFromOptions(
         context,
         HandLandmarker.HandLandmarkerOptions.builder()
@@ -56,8 +59,11 @@ class HandTracker(context: Context) {
         synchronized(lock) {
             check(!closed) { "HandTracker is closed" }
             val oriented = if (rotationDegrees != 0) {
-                val matrix = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
-                Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+                rotationMatrix.reset()
+                rotationMatrix.postRotate(rotationDegrees.toFloat())
+                Bitmap.createBitmap(
+                    bitmap, 0, 0, bitmap.width, bitmap.height, rotationMatrix, true,
+                )
             } else {
                 bitmap
             }
@@ -124,6 +130,7 @@ class HandAnalyzer(
 ) : ImageAnalysis.Analyzer {
 
     private val fpsCounter = FpsCounter()
+    private var lastProcessedMs = 0L
 
     override fun analyze(image: ImageProxy) {
         // A frame already queued when the pipeline is torn down must not reach a closed tracker.
@@ -132,6 +139,13 @@ class HandAnalyzer(
             return
         }
         val now = SystemClock.elapsedRealtime()
+        // Cap inference at ~30 fps even when the camera delivers faster. The landmarker is the
+        // expensive part; skipping frames it would only throw away saves battery and heat.
+        if (now - lastProcessedMs < MIN_FRAME_INTERVAL_MS) {
+            image.close()
+            return
+        }
+        lastProcessedMs = now
         try {
             val bitmap = image.toBitmap()
             val rotation = image.imageInfo.rotationDegrees
@@ -150,5 +164,9 @@ class HandAnalyzer(
         } finally {
             image.close()
         }
+    }
+
+    private companion object {
+        const val MIN_FRAME_INTERVAL_MS = 33L
     }
 }
