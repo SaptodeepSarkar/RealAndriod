@@ -22,28 +22,27 @@ object ArCoreProbe {
      */
     private const val POLL_TIMEOUT_MS = 2_500L
     private const val POLL_INTERVAL_MS = 80L
+    private const val ARCORE_PACKAGE = "com.google.ar.core"
 
     fun check(context: Context): ArCoreStatus {
-        // ARCore certification is declared by the device, not by the ARCore APK. Without this
-        // feature the service can still be installed and can even create a session, but its VIO
-        // never locks (we measured a permanent -22 ms camera/IMU desync on such a device). Report
-        // it honestly so the dashboard cannot promise 6DoF that the phone cannot deliver.
-        if (!context.packageManager.hasSystemFeature("android.hardware.camera.ar")) {
-            return ArCoreStatus(
-                availability = "UNSUPPORTED_DEVICE_NOT_CAPABLE",
-                detail = "This phone does not declare ARCore support " +
-                    "(android.hardware.camera.ar). Tracking uses the honest IMU 3DoF fallback; " +
-                    "world position cannot be anchored.",
-                supported = false,
-                installed = false,
-            )
-        }
+        // Do not hard-reject on the `android.hardware.camera.ar` feature flag. Some certified
+        // phones ship firmware that omits it while the ARCore service still works, so the flag is
+        // an advisory hint only. The renderer attempts a real session at runtime and keeps 6DoF
+        // only if VIO actually locks.
+        val declaresAr = context.packageManager.hasSystemFeature("android.hardware.camera.ar")
+        val serviceInstalled = isArCoreInstalled(context)
         return runCatching {
             val availability = resolve(context)
             when (availability) {
                 ArCoreApk.Availability.SUPPORTED_INSTALLED -> ArCoreStatus(
                     availability = "SUPPORTED_INSTALLED",
-                    detail = "ARCore is supported and installed. The renderer will use 6DoF ARCore tracking.",
+                    detail = if (declaresAr) {
+                        "ARCore is supported and installed. The renderer will use 6DoF ARCore tracking."
+                    } else {
+                        "ARCore is installed, but this firmware does not advertise " +
+                            "android.hardware.camera.ar. The renderer will try ARCore at runtime and " +
+                            "keep IMU 3DoF only if 6DoF cannot lock."
+                    },
                     supported = true,
                     installed = true,
                 )
@@ -62,10 +61,18 @@ object ArCoreProbe {
                     installed = false,
                 )
                 ArCoreApk.Availability.UNSUPPORTED_DEVICE_NOT_CAPABLE -> ArCoreStatus(
-                    availability = "UNSUPPORTED_DEVICE_NOT_CAPABLE",
-                    detail = "This phone is not ARCore-certified. Tracking uses the IMU 3DoF fallback; " +
-                        "world position cannot be anchored.",
-                    supported = false,
+                    availability = "UNSUPPORTED_DEVICE_NOT_CERTIFIED",
+                    detail = if (!declaresAr && serviceInstalled) {
+                        "This firmware does not declare android.hardware.camera.ar, so ARCore " +
+                            "reports the device as uncertified even though the ARCore service is " +
+                            "installed. The renderer still attempts a real 6DoF session and keeps " +
+                            "IMU 3DoF only if it cannot lock."
+                    } else {
+                        "This phone is not ARCore-certified. Tracking uses the IMU 3DoF fallback; " +
+                            "world position cannot be anchored."
+                    },
+                    supported = !declaresAr && serviceInstalled,
+                    installed = serviceInstalled,
                 )
                 ArCoreApk.Availability.UNKNOWN_CHECKING -> ArCoreStatus(
                     availability = "UNKNOWN_CHECKING",
@@ -92,6 +99,11 @@ object ArCoreProbe {
             )
         }
     }
+
+    private fun isArCoreInstalled(context: Context): Boolean = runCatching {
+        context.packageManager.getPackageInfo(ARCORE_PACKAGE, 0)
+        true
+    }.getOrDefault(false)
 
     /** Polls the async availability check until it resolves or the deadline passes. */
     private fun resolve(context: Context): ArCoreApk.Availability {

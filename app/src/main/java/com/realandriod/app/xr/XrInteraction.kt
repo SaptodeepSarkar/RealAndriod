@@ -46,7 +46,8 @@ class XrInteraction(
     private val pinchEnterThreshold = 0.055f
     private val pinchExitThreshold = 0.085f
     private val dragThresholdMeters = 0.01f
-    private val dragDeadbandMeters = 0.004f
+    /** Hand tremor below this distance (1.2 cm) never moves a window. */
+    private val dragDeadbandMeters = 0.012f
     private val shortPressMaxMs = 700L
 
     private data class AppEntryRef(val packageName: String, val label: String)

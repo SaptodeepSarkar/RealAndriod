@@ -15,6 +15,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.ceil
 import kotlin.math.hypot
+import kotlin.math.sqrt
+import kotlin.math.tan
 
 /** The current world pose of the palm-attached launcher, or null when it is hidden. */
 data class LauncherPanel(
@@ -33,14 +35,13 @@ data class LauncherPanel(
  * the app menu). Handedness comes from MediaPipe, not from a wrist-position guess, so raising the
  * right hand no longer opens it.
  *
- * Stability is the priority. On a 3DoF (IMU-only) device there is no positional hand tracking, so
- * unprojecting the palm at a monocular depth makes the panel swing wildly. Instead the launcher is
- * anchored in front of the head:
- *  - fixed [DISTANCE_METERS] from the face,
- *  - biased down and to the left, with a small, heavily smoothed offset from the palm's position in
- *    the camera image so it still visibly follows the hand,
- *  - always facing the user, at a fixed orientation relative to the head.
- * This makes it steady under head rotation while still feeling attached to the open palm.
+ * The launcher is pinned to the open palm. Monocular hand tracking has no true depth, so the palm
+ * is unprojected along its camera ray at a depth estimated from the apparent palm width. That depth
+ * is clamped to a comfortable arm's-length band and heavily smoothed, and the resulting world
+ * position is passed through a sticky deadband so small hand tremor does not move the panel. The
+ * result is a panel that visibly rides on the palm but stays still unless the hand really moves.
+ *
+ * It always faces the user, so turning the head never makes it sweep across the view.
  */
 object LauncherState {
 
@@ -66,20 +67,24 @@ object LauncherState {
     private var stableFrames = 0
     private var smoothPosition: Vector3? = null
     private var smoothRotation: Quaternion? = null
+    private var palmDepth = Float.NaN
 
-    /** Fixed working distance in metres. */
-    private const val DISTANCE_METERS = 0.42f
-    /** The launcher sits slightly below eye level and to the left of centre. */
-    private const val BASE_RIGHT_OFFSET = -0.11f
-    private const val BASE_UP_OFFSET = -0.09f
-    /** How far the panel may drift toward the palm in the image, in metres. */
-    private const val PALM_RIGHT_RANGE = 0.10f
-    private const val PALM_UP_RANGE = 0.06f
+    /** Fallback depth when the palm width cannot be measured. */
+    private const val FALLBACK_DEPTH_METERS = 0.45f
+    /** Depth is clamped to a comfortable band so a bad width estimate cannot throw the panel. */
+    private const val MIN_DEPTH_METERS = 0.28f
+    private const val MAX_DEPTH_METERS = 0.85f
+    /** Typical adult palm width (index MCP to pinky MCP), used to estimate depth. */
+    private const val PALM_WIDTH_METERS = 0.085f
+    /** Float the panel just above the palm so the hand does not cover it. */
+    private const val PALM_UP_OFFSET_METERS = 0.06f
 
-    private const val CENTER_ALPHA = 0.22f
-    private const val POSITION_ALPHA = 0.20f
-    private const val ROTATION_ALPHA = 0.20f
-    private const val POSITION_DEADBAND_SQ = 0.0004f // 2 cm
+    private const val CENTER_ALPHA = 0.40f
+    private const val DEPTH_ALPHA = 0.10f
+    private const val POSITION_ALPHA = 0.12f
+    private const val ROTATION_ALPHA = 0.12f
+    /** Hand tremor below this distance (3 cm) never moves the panel. */
+    private const val POSITION_DEADBAND_SQ = 0.0009f
     private const val SHOW_FRAMES = 2
     private const val HIDE_AFTER_MS = 350L
 
@@ -126,6 +131,7 @@ object LauncherState {
     private fun clearTracking() {
         palmCenterX = Float.NaN
         palmCenterY = Float.NaN
+        palmDepth = Float.NaN
         stableFrames = 0
         smoothPosition = null
         smoothRotation = null
@@ -163,18 +169,33 @@ object LauncherState {
         palmCenterX = ema(palmCenterX, rawCenterX, CENTER_ALPHA)
         palmCenterY = ema(palmCenterY, rawCenterY, CENTER_ALPHA)
 
-        // Small, bounded follow of the palm in the image. This never changes depth, so the panel
-        // cannot fly away or dive at the face.
-        val yaw = ((palmCenterX - 0.5f) * 2f).coerceIn(-1f, 1f)
-        val pitch = ((0.5f - palmCenterY) * 2f).coerceIn(-1f, 1f)
-        val forward = headPose.rotation * Vector3(0f, 0f, -1f)
-        val right = headPose.rotation * Vector3(1f, 0f, 0f)
+        val aspect = imageWidth.toFloat() / imageHeight.toFloat()
+        val tanHalfFov = tan(Math.toRadians(fovYDeg / 2.0)).toFloat()
+
+        // Estimate depth from the apparent palm width. A wider palm means a closer hand. The
+        // estimate is smoothed and clamped so a noisy frame cannot yank the panel to the face or
+        // off into space.
+        val palmSpan = hypot(indexMcp.x - pinkyMcp.x, indexMcp.y - pinkyMcp.y)
+        val rawDepth = if (palmSpan > 1e-4f) {
+            (PALM_WIDTH_METERS / (palmSpan * 2f * tanHalfFov * aspect))
+                .coerceIn(MIN_DEPTH_METERS, MAX_DEPTH_METERS)
+        } else {
+            FALLBACK_DEPTH_METERS
+        }
+        palmDepth = ema(palmDepth, rawDepth, DEPTH_ALPHA)
+
+        // Unproject the smoothed palm centre along the camera ray and pin the panel just above it.
+        val local = Vector3(
+            (palmCenterX * 2f - 1f) * aspect * tanHalfFov,
+            (1f - palmCenterY * 2f) * tanHalfFov,
+            -1f,
+        )
         val up = headPose.rotation * Vector3(0f, 1f, 0f)
         val rawPosition = headPose.position +
-            forward * DISTANCE_METERS +
-            right * (BASE_RIGHT_OFFSET + yaw * PALM_RIGHT_RANGE) +
-            up * (BASE_UP_OFFSET + pitch * PALM_UP_RANGE)
+            unit(headPose.rotation * local) * palmDepth +
+            up * PALM_UP_OFFSET_METERS
 
+        // Sticky smoothing: ignore tremor inside the deadband, otherwise ease toward the hand.
         val position = smoothPosition?.let { previous -> smooth(previous, rawPosition) } ?: rawPosition
         smoothPosition = position
 
@@ -227,10 +248,16 @@ object LauncherState {
     fun rows(count: Int = _apps.value.size): Int =
         if (count <= 0) 1 else ceil(count.toFloat() / columns).toInt()
 
-    private fun panelWidth(): Float = (columns * 0.055f).coerceIn(0.32f, 0.56f)
+    private fun panelWidth(): Float = (columns * 0.032f).coerceIn(0.18f, 0.30f)
 
     private fun ema(previous: Float, current: Float, alpha: Float): Float =
         if (previous.isNaN()) current else previous + (current - previous) * alpha
+
+    private fun unit(v: Vector3): Vector3 {
+        val length = sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
+        if (length < 1e-6f) return Vector3(0f, 0f, -1f)
+        return Vector3(v.x / length, v.y / length, v.z / length)
+    }
 
     /** Smooths a world-space position, but snaps inside a small deadband to kill jitter. */
     private fun smooth(previous: Vector3, current: Vector3): Vector3 {

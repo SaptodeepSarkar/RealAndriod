@@ -259,25 +259,22 @@ class StereoRenderer(
         val texture = SurfaceTexture(externalTextureId)
         cameraSurfaceTexture = texture
 
-        // `android.hardware.camera.ar` is required for an ARCore-certified device. When it is
-        // absent ARCore can create a session but its VIO never establishes tracking (this phone
-        // logs a permanent camera/IMU desync and stays kNotTracking). Using it anyway steals the
-        // camera from CameraX and starves both the preview and hand tracking, so fall back
-        // immediately instead of waiting for the watchdog.
-        val arCertified = context.packageManager.hasSystemFeature("android.hardware.camera.ar")
+        // Attempt ARCore on every device instead of pre-judging it from the
+        // `android.hardware.camera.ar` feature flag. Some certified phones ship firmware that
+        // omits that flag even though the ARCore service works. If a session starts we let it
+        // run and keep it only while VIO actually locks; if it never tracks within the watchdog
+        // window we hand the camera over to CameraX and the honest IMU 3DoF path. Because ARCore
+        // camera images are now acquired regardless of tracking, a non-tracking session no
+        // longer starves the hand pipeline while we test it.
         val rotation = displayRotation()
-        val started = arCertified &&
-            arCore.ensureStarted(externalTextureId, rotation, viewWidth, viewHeight)
+        val started = arCore.ensureStarted(externalTextureId, rotation, viewWidth, viewHeight)
         arCoreActive = started
         arCoreTexturesReady = started
         if (started) {
             arCoreStartMs = SystemClock.elapsedRealtime()
             arCoreEverTracked = false
             XrState.setTrackingNote(null)
-        } else if (!arCertified) {
-            val reason = "3DoF: this phone is not ARCore-certified (no camera.ar)"
-            XrState.setTrackingNote(reason)
-            Log.i(TAG, "ARCore not attempted: $reason")
+            Log.i(TAG, "ARCore session started — waiting for VIO to lock")
         } else {
             val reason = arCore.lastError ?: "ARCore could not start — using 3DoF"
             XrState.setTrackingNote(reason)
