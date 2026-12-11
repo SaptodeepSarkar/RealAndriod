@@ -214,10 +214,10 @@ fun BridgeCard(modifier: Modifier = Modifier) {
                     Text("Connect")
                 }
                 OutlinedButton(
-                    onClick = { PrivilegeBridge.stop() },
+                    onClick = { PrivilegeBridge.disconnect(context) },
                     enabled = status.state != BridgeState.IDLE,
                 ) {
-                    Text("Stop")
+                    Text("Disconnect")
                 }
             }
 

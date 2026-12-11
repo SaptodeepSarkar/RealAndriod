@@ -57,6 +57,7 @@ object PrivilegeBridge {
     private const val KEY_PRIVATE = "adb_private_key"
     private const val KEY_HOST = "last_host"
     private const val KEY_PORT = "last_port"
+    private const val KEY_KEEP_ALIVE = "keep_alive"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -79,18 +80,59 @@ object PrivilegeBridge {
         }
     }
 
-    fun isReady(): Boolean = client?.connectionCheck() == true
+    fun isReady(): Boolean = runCatching { client?.connectionCheck() == true }.getOrDefault(false)
+
+    /**
+     * Whether the bridge should stay connected once the app is closed. Enabled automatically on
+     * the first successful connection; the keep-alive service owns reconnection from then on.
+     */
+    fun isKeepAliveEnabled(): Boolean =
+        initialized && prefs.getBoolean(KEY_KEEP_ALIVE, false)
+
+    fun setKeepAlive(enabled: Boolean) {
+        if (!initialized) return
+        prefs.edit().putBoolean(KEY_KEEP_ALIVE, enabled).apply()
+    }
 
     /** Start (or resume) the bridge. Safe to call on every screen resume. */
     fun start() {
-        if (!initialized || isReady() || _status.value.isBusy) return
+        if (!initialized) return
+        if (_status.value.state == BridgeState.READY && client != null) {
+            // Already connected from a previous session: adopt it into the persistent service.
+            setKeepAlive(true)
+            BridgeKeepAliveService.start(appContext())
+            return
+        }
+        if (isKeepAliveEnabled()) BridgeKeepAliveService.start(appContext())
+        if (_status.value.isBusy) return
         scope.launch { connectInternal() }
+    }
+
+    /**
+     * Ensures a live transport, rediscovering the Wireless debugging port if needed. Called by
+     * [BridgeKeepAliveService]; returns true when the shell is usable.
+     */
+    suspend fun ensureConnected(): Boolean {
+        if (!initialized) return false
+        if (isReady()) return true
+        connectInternal()
+        return isReady()
     }
 
     fun stop() {
         runCatching { client?.close() }
         client = null
         _status.value = BridgeStatus(BridgeState.IDLE, "Disconnected")
+    }
+
+    /**
+     * Explicit user disconnect: stops the transport *and* disables keep-alive, so the background
+     * service does not immediately undo it.
+     */
+    fun disconnect(context: Context) {
+        setKeepAlive(false)
+        BridgeKeepAliveService.stop(context)
+        stop()
     }
 
     /**
@@ -152,11 +194,7 @@ object PrivilegeBridge {
         ensureIdentity()
         client?.let { existing ->
             if (existing.connectionCheck()) {
-                _status.value = BridgeStatus(
-                    BridgeState.READY,
-                    "Connected as shell",
-                    _status.value.endpoint,
-                )
+                markReady(_status.value.endpoint)
                 return
             }
         }
@@ -208,7 +246,17 @@ object PrivilegeBridge {
         runCatching { client?.close() }
         client = connected
         persistEndpoint(endpoint)
+        markReady(endpoint)
+    }
+
+    /**
+     * Publishes READY, persists the keep-alive opt-in and makes sure the foreground service that
+     * owns reconnection is running. Paired once → stays connected across app exits and reboots.
+     */
+    private fun markReady(endpoint: AdbEndpoint?) {
         _status.value = BridgeStatus(BridgeState.READY, "Connected as shell", endpoint)
+        setKeepAlive(true)
+        BridgeKeepAliveService.start(appContext())
     }
 
     /** Run one shell command and return stdout+stderr. Fails on a non-zero exit code. */

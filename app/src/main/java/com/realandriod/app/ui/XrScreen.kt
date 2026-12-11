@@ -3,6 +3,7 @@ package com.realandriod.app.ui
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.SurfaceTexture
+import android.view.Surface
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -32,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -55,17 +57,17 @@ import com.realandriod.app.ui.theme.Text2
 import com.realandriod.app.ui.theme.Text3
 import androidx.compose.foundation.layout.width
 import com.realandriod.app.xr.CameraXrBinder
+import com.realandriod.app.xr.DrmApps
 import com.realandriod.app.xr.LauncherState
-import com.realandriod.app.xr.LayoutStore
 import com.realandriod.app.xr.SpatialWindowManager
 import com.realandriod.app.xr.SpatialWorld
 import com.realandriod.app.xr.StereoRenderer
+import com.realandriod.app.xr.TrackingService
 import com.realandriod.app.xr.XrInteraction
 import com.realandriod.app.xr.XrState
 import com.realandriod.app.xr.XrView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -159,34 +161,29 @@ fun XrScreen(onExit: () -> Unit) {
             XrState.setStatus("Camera: $message")
         }
         if (started) XrState.setStatus("Passthrough live (IMU fallback)")
-        try {
-            awaitCancellation()
-        } finally {
-            binder.stop()
-        }
+        // No stop() in a finally/cancellation path here. Compose cancels this effect before
+        // launching the restarted one; a cleanup stop would then race the new binder.start() and
+        // unbind the freshly bound camera, freezing the passthrough. The branch above and the
+        // DisposableEffect below cover every real teardown path.
+        awaitCancellation()
     }
 
-    // Spatial tracking + layout restore. Restored windows are re-hosted so their apps keep running.
+    // Spatial tracking. Restored layouts are deliberately NOT relaunched here: silently starting
+    // saved apps dropped Drive/Notes/Pay onto the phone's normal display. Apps now start only when
+    // the user picks them; DRM apps go to Theater, everything else is hosted in XR.
+    val configuration = LocalConfiguration.current
+    LaunchedEffect(configuration) {
+        // The IMU fallback remaps raw device axes onto the screen; keep that current if the phone
+        // is turned the other way inside the headset.
+        TrackingService.setDisplayRotation(context.display?.rotation ?: Surface.ROTATION_0)
+    }
+
     LaunchedEffect(hasCamera, resumed) {
         if (!hasCamera || !resumed) {
             SpatialWorld.stopTracking()
             return@LaunchedEffect
         }
         SpatialWorld.startTracking(context)
-        val saved = withContext(Dispatchers.IO) { LayoutStore.load(context) }
-        if (saved.isNotEmpty() && SpatialWindowManager.size == 0) {
-            SpatialWindowManager.restore(saved)
-            saved.forEach { window ->
-                val packageName = window.packageName ?: return@forEach
-                HostedDisplayController.hostToImageReader(
-                    context = context,
-                    panelId = window.id,
-                    packageName = packageName,
-                    width = StereoRenderer.DISPLAY_WIDTH,
-                    height = StereoRenderer.DISPLAY_HEIGHT,
-                )
-            }
-        }
         awaitCancellation()
     }
 
@@ -210,6 +207,25 @@ fun XrScreen(onExit: () -> Unit) {
             onLaunchApp = { packageName ->
                 val label = LauncherState.apps.value
                     .firstOrNull { it.packageName == packageName }?.label ?: packageName
+                if (DrmApps.isDrm(packageName)) {
+                    // DRM surfaces cannot be captured. Hand off to the real phone display instead
+                    // of spawning a panel that would render black.
+                    val component = context.packageManager
+                        .getLaunchIntentForPackage(packageName)?.component
+                    if (component == null) {
+                        XrState.setStatus("No launchable activity for $label")
+                    } else {
+                        XrState.setStatus("Theater: $label")
+                        scope.launch {
+                            PrivilegeBridge.shell(
+                                "am start -n ${component.flattenToShortString()}",
+                            ).onFailure {
+                                XrState.setStatus("Theater failed: ${it.message}")
+                            }
+                        }
+                    }
+                    return@XrInteraction
+                }
                 val head = SpatialWorld.worldFrame.value.headPose
                 val window = SpatialWindowManager.spawnInFront(packageName, label, head)
                 HostedDisplayController.hostToImageReader(
@@ -225,18 +241,6 @@ fun XrScreen(onExit: () -> Unit) {
         HandState.frame.collect { frame ->
             if (frame != null) interaction.onHandFrame(frame)
         }
-    }
-
-    // Persist the layout shortly after any change settles.
-    LaunchedEffect(Unit) {
-        SpatialWindowManager.windows
-            .debounce(400)
-            .collect { windows ->
-                // Never overwrite a saved layout with an empty scene before restore completes.
-                if (windows.isNotEmpty()) {
-                    withContext(Dispatchers.IO) { LayoutStore.save(context, windows) }
-                }
-            }
     }
 
     DisposableEffect(Unit) {

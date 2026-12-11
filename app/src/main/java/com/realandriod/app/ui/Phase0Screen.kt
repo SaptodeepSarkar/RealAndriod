@@ -63,6 +63,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.realandriod.app.arcore.ArCoreInstaller
 import com.realandriod.app.arcore.ArCoreProbe
 import com.realandriod.app.arcore.ArCoreStatus
 import com.realandriod.app.capture.CaptureController
@@ -118,6 +119,22 @@ fun Phase0Screen() {
         }
     }
 
+    fun installArCore() {
+        val activity = context.findActivity()
+        if (activity == null) {
+            ArCoreInstaller.openPlayStore(context)
+            return
+        }
+        val requested = ArCoreInstaller.request(activity)
+        if (requested) {
+            // The Play flow may come straight back when ARCore is already present.
+            scope.launch {
+                delay(1_500)
+                recheckArCore()
+            }
+        }
+    }
+
     val projectionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -156,6 +173,8 @@ fun Phase0Screen() {
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         refreshDevice()
+        // Catch the return from the Play Store install flow and keep the card honest.
+        recheckArCore()
     }
 
     Surface(modifier = Modifier.fillMaxSize(), color = Ink0) {
@@ -194,6 +213,7 @@ fun Phase0Screen() {
                         status = arCore,
                         checking = arCoreChecking,
                         onRecheck = ::recheckArCore,
+                        onInstall = ::installArCore,
                     )
                     AccessibilityCard(
                         snapshot = snapshot,
@@ -339,6 +359,7 @@ private fun ArCoreCard(
     status: ArCoreStatus?,
     checking: Boolean,
     onRecheck: () -> Unit,
+    onInstall: () -> Unit,
 ) {
     SpikeCard(
         code = "S0.5",
@@ -346,12 +367,13 @@ private fun ArCoreCard(
         status = when {
             checking -> "checking"
             status == null -> "waiting"
-            status.supported -> "supported"
+            status.installed && status.supported -> "ready"
+            status.supported -> "install needed"
             else -> "fallback"
         },
         statusColor = when {
             checking || status == null -> Text3
-            status.supported -> Good
+            status.installed && status.supported -> Good
             else -> Warn
         },
     ) {
@@ -361,12 +383,19 @@ private fun ArCoreCard(
             color = Text2,
         )
         Spacer(Modifier.height(8.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             OutlinedButton(onClick = onRecheck, enabled = !checking) {
                 Text("Re-check")
             }
+            if (status != null && status.supported && !status.installed) {
+                Button(onClick = onInstall, enabled = !checking) {
+                    Text("Install ARCore")
+                }
+            }
             if (checking) {
-                Spacer(Modifier.width(10.dp))
                 CircularProgressIndicator(
                     modifier = Modifier.size(16.dp),
                     strokeWidth = 2.dp,
@@ -374,7 +403,27 @@ private fun ArCoreCard(
                 )
             }
         }
+        if (status != null && status.supported && !status.installed) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Installs the official ARCore service from Google Play. It is required " +
+                    "for 6DoF world position; hand tracking and the IMU fallback keep working " +
+                    "without it.",
+                style = MaterialTheme.typography.labelSmall,
+                color = Text3,
+            )
+        }
     }
+}
+
+/** Walks a ContextWrapper chain to the hosting Activity without leaking it. */
+private fun android.content.Context.findActivity(): Activity? {
+    var current: android.content.Context? = this
+    while (current is android.content.ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext
+    }
+    return current as? Activity
 }
 
 @Composable

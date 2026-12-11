@@ -107,15 +107,6 @@ object SpatialWindowManager {
         }
     }
 
-    /** Restores a persisted set of windows without creating duplicate ids. */
-    fun restore(windows: List<SpatialWindow>) {
-        synchronized(lock) {
-            val seen = mutableSetOf<String>()
-            _windows.value = windows.filter { seen.add(it.id) }
-            _focusedId.value = _windows.value.lastOrNull()?.id
-        }
-    }
-
     /**
      * Spawns a window in front of the user, facing them.
      *

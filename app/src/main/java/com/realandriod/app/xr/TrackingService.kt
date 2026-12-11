@@ -10,6 +10,7 @@ import android.os.HandlerThread
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
+import android.view.Surface
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -24,6 +25,9 @@ private const val ARCORE_TIMEOUT_NS = 300_000_000L
 
 /** Weight of the gravity-derived tilt correction applied per accelerometer sample. */
 private const val TILT_CORRECTION_ALPHA = 0.08f
+
+/** Accelerometer samples this far from 1g are treated as motion and ignored for tilt. */
+private const val ACCEL_GRAVITY_TOLERANCE = 1.5f
 
 /** Upper bound on the integrated time step, so a stalled sensor thread cannot spin the world. */
 private const val MAX_STEP_SECONDS = 0.05f
@@ -86,6 +90,19 @@ object TrackingService {
     private var accel = Vector3(0f, 0f, 0f)
     private var hasAccel = false
 
+    /**
+     * Current display rotation. Sensors report in the device's natural frame; the display is
+     * forced to landscape, so raw axes must be remapped onto the screen frame or head rotation
+     * ends up about the wrong axis (the world visibly swings).
+     */
+    @Volatile
+    private var displayRotation: Int = Surface.ROTATION_0
+
+    /** Updates the rotation used to remap sensor axes. Safe to call between frames. */
+    fun setDisplayRotation(rotation: Int) {
+        displayRotation = rotation
+    }
+
     // ---- ARCore fusion ----
     private var arCorePosition = Vector3(0f, 0f, 0f)
     private var lastArCoreFixNs = 0L
@@ -94,11 +111,14 @@ object TrackingService {
 
     /** Starts the sensor pipeline. ARCore frames are pushed in by the renderer. */
     fun start(context: Context, listener: TrackingListener) {
+        val initialRotation = runCatching { context.display?.rotation }
+            .getOrNull() ?: Surface.ROTATION_0
         synchronized(lock) {
             this.listener = listener
             if (isRunning) return
             isRunning = true
             source = TrackingSource.NONE
+            displayRotation = initialRotation
             gyroRotation = Quaternion.identity()
             lastGyroTimestampNs = 0L
             arCorePosition = Vector3(0f, 0f, 0f)
@@ -131,8 +151,18 @@ object TrackingService {
                 gyroSensor = gyro
                 accelSensor = accel
             }
-            gyro?.let { manager.registerListener(sensorListener, it, SensorManager.SENSOR_DELAY_FASTEST, handler) }
-            accel?.let { manager.registerListener(sensorListener, it, SensorManager.SENSOR_DELAY_FASTEST, handler) }
+            gyro?.let {
+                manager.registerListener(
+                    sensorListener, it, SensorManager.SENSOR_DELAY_GAME, handler,
+                )
+            }
+            // Gravity only needs a slow update; sampling the accelerometer at FASTEST wasted
+            // battery for a signal that is low-pass filtered anyway.
+            accel?.let {
+                manager.registerListener(
+                    sensorListener, it, SensorManager.SENSOR_DELAY_UI, handler,
+                )
+            }
             Log.i(TAG, "IMU started (gyro=${gyro != null}, accel=${accel != null})")
             if (gyro == null) {
                 synchronized(lock) {
@@ -251,9 +281,22 @@ object TrackingService {
     private fun onAccel(event: SensorEvent) {
         if (event.values.size < 3) return
         synchronized(lock) {
-            accel = Vector3(event.values[0], event.values[1], event.values[2])
+            accel = remapSensor(event.values[0], event.values[1], event.values[2])
             hasAccel = true
         }
+    }
+
+    /**
+     * Maps a vector from the device's natural sensor frame into the current display frame.
+     *
+     * `Display.getRotation()` is the clockwise rotation of the drawn graphics, so a device-fixed
+     * vector expressed in content coordinates is rotated by the opposite angle.
+     */
+    private fun remapSensor(x: Float, y: Float, z: Float): Vector3 = when (displayRotation) {
+        Surface.ROTATION_90 -> Vector3(y, -x, z)
+        Surface.ROTATION_180 -> Vector3(-x, -y, z)
+        Surface.ROTATION_270 -> Vector3(-y, x, z)
+        else -> Vector3(x, y, z)
     }
 
     private fun onGyro(event: SensorEvent) {
@@ -271,8 +314,9 @@ object TrackingService {
             lastGyroTimestampNs = timestampNs
 
             if (dt > 0f) {
+                val rate = remapSensor(event.values[0], event.values[1], event.values[2])
                 gyroRotation = XrTransforms.normalize(
-                    gyroRotation * angularDelta(event.values[0], event.values[1], event.values[2], dt),
+                    gyroRotation * angularDelta(rate.x, rate.y, rate.z, dt),
                 )
             }
 
@@ -313,21 +357,25 @@ object TrackingService {
     /**
      * Rotates the gyro-derived orientation slightly toward the orientation implied by gravity.
      *
-     * The correction is a shortest-arc rotation in world space from the currently predicted "up"
-     * to the measured "up", so heading (yaw) is untouched and only pitch/roll are corrected. This
-     * is the correct complementary filter; the old code patched quaternion components, which did
-     * not correspond to any rotation.
+     * The measured accelerometer vector is "up" in the body frame (it reports the reaction to
+     * gravity). The estimated orientation's own up vector is rotated into the body frame, and the
+     * inverse shortest-arc rotation between the two is applied in the body frame. This corrects
+     * pitch/roll without touching yaw, and does not force the head upright.
      */
     private fun applyTiltCorrectionLocked() {
         if (!hasAccel) return
         val measured = accel
         val length = measured.length()
-        if (!length.isFinite() || length < 0.1f) return
-        val bodyUp = Vector3(measured.x / length, measured.y / length, measured.z / length)
-        // Android's accelerometer reports the reaction to gravity, so at rest it points up.
-        val predictedUp = gyroRotation * Vector3(0f, 1f, 0f)
-        val correction = rotationFromTo(predictedUp, Vector3(0f, 1f, 0f)) ?: return
-        val corrected = XrTransforms.normalize(correction * gyroRotation)
+        // Reject samples that include real linear acceleration (walking, hand movement): feeding
+        // them in tilts the world. Accept only near-gravity samples.
+        if (!length.isFinite() || abs(length - 9.81f) > ACCEL_GRAVITY_TOLERANCE) return
+        val measuredUpBody = Vector3(measured.x / length, measured.y / length, measured.z / length)
+        val estimatedUpBody = gyroRotation.conjugate() * Vector3(0f, 1f, 0f)
+        val correction = rotationFromTo(estimatedUpBody, measuredUpBody) ?: return
+        // `correction` maps estimated -> measured in the body frame, so it must be applied as the
+        // *inverse* on the right: q' = q * R^-1. Applying q * R rotated the estimate away from
+        // gravity by twice the error, which is what made the whole world visibly sway.
+        val corrected = XrTransforms.normalize(gyroRotation * correction.conjugate())
         gyroRotation = XrTransforms.slerp(gyroRotation, corrected, TILT_CORRECTION_ALPHA)
     }
 

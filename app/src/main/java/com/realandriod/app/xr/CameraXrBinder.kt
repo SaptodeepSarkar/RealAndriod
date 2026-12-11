@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 private const val TAG = "RealAndriodXr"
 
@@ -51,6 +52,17 @@ class CameraXrBinder(
     /** The SurfaceTexture CameraX is currently bound to, used to make re-starts idempotent. */
     private var boundSurfaceTexture: SurfaceTexture? = null
 
+    /**
+     * Monotonic token for start/stop generations.
+     *
+     * Compose restarts the camera effect whenever its keys change and runs the old effect's
+     * cleanup around the same time as the new effect's body. Without a generation guard a stale
+     * `stop()` or a failed `start()` could unbind the camera *after* the new binding succeeded,
+     * leaving a black, frozen passthrough. Every start claims a token; a start that finds the
+     * token has moved on discards its work instead of touching the live pipeline.
+     */
+    private val generation = AtomicInteger(0)
+
     /** Camera resolution last negotiated with CameraX (width, height). */
     @Volatile
     var cameraSize: Pair<Int, Int> = Pair(0, 0)
@@ -58,6 +70,7 @@ class CameraXrBinder(
 
     /** Starts the camera and analysis pipeline. Returns true when binding succeeded. */
     suspend fun start(cameraSurfaceTexture: SurfaceTexture, onError: (String) -> Unit): Boolean {
+        val token = generation.incrementAndGet()
         return try {
             // Idempotent: if CameraX is already bound to this SurfaceTexture, don't tear the
             // pipeline down just to bring it back up. Releasing and re-binding the SurfaceTexture
@@ -76,10 +89,11 @@ class CameraXrBinder(
             val cameraProvider = withContext(Dispatchers.IO) {
                 ProcessCameraProvider.getInstance(context).get()
             }
+            // A newer start()/stop() may have run while we were waiting for the provider.
+            if (generation.get() != token) return false
             provider = cameraProvider
 
             val handTracker = HandTracker(context)
-            tracker = handTracker
 
             val previewExec = requireNotNull(previewExecutor)
             val rotation = displayRotation()
@@ -124,6 +138,14 @@ class CameraXrBinder(
                 .build()
                 .apply { setAnalyzer(analysisExecutor!!, HandAnalyzer(handTracker)) }
 
+            // Final commit point: after this check there is no suspension, so no other start or
+            // stop can interleave before the binding is live.
+            if (generation.get() != token) {
+                runCatching { handTracker.close() }
+                return false
+            }
+            tracker = handTracker
+
             val selector = CameraSelector.DEFAULT_BACK_CAMERA
             cameraProvider.unbindAll()
             cameraProvider.bindToLifecycle(
@@ -137,6 +159,11 @@ class CameraXrBinder(
             HandState.setRunning(true)
             true
         } catch (error: Throwable) {
+            // If another generation owns the pipeline now, leave its state alone.
+            if (generation.get() != token) {
+                Log.w(TAG, "CameraXrBinder.start() superseded", error)
+                return false
+            }
             Log.e(TAG, "CameraXrBinder.start() failed", error)
             releaseInternal()
             isRunning = false
@@ -199,11 +226,21 @@ class CameraXrBinder(
 
     private fun releaseInternal() {
         runCatching { provider?.unbindAll() }
-        // Keep the ProcessCameraProvider singleton alive; only unbind its use cases. Nulling the
-        // provider forces a costly re-acquisition on every restart and is what leaves CameraX
-        // unable to recover after the SurfaceTexture is released and re-bound.
-        runCatching { tracker?.close() }
+        isRunning = false
+        boundSurfaceTexture = null
+        // Close the MediaPipe landmarker on the analysis executor, after any in-flight frame. The
+        // tracker itself is also internally locked, but queuing the close means normal shutdown
+        // never even blocks the main thread on an inference. Keep the ProcessCameraProvider
+        // singleton alive; only unbind its use cases.
+        val executor = analysisExecutor
+        val handTracker = tracker
         tracker = null
+        if (handTracker != null) {
+            val queued = executor != null && !executor.isShutdown && runCatching {
+                executor.execute { runCatching { handTracker.close() } }
+            }.isSuccess
+            if (!queued) runCatching { handTracker.close() }
+        }
         runCatching { previewSurface?.release() }
         previewSurface = null
         HandState.setRunning(false)
@@ -211,6 +248,8 @@ class CameraXrBinder(
 
     /** Idempotent. Safe to call from lifecycle callbacks and from onDispose. */
     fun stop() {
+        // Invalidate any start that is still in flight before tearing anything down.
+        generation.incrementAndGet()
         releaseInternal()
         isRunning = false
         boundSurfaceTexture = null

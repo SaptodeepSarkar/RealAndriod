@@ -6,16 +6,15 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.os.SystemClock
 import com.realandriod.app.bridge.AppEntry
 import com.realandriod.app.hands.HandDetectionFrame
 import com.realandriod.app.hands.HandPoint
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.hypot
-import kotlin.math.tan
 
 /** The current world pose of the palm-attached launcher, or null when it is hidden. */
 data class LauncherPanel(
@@ -28,14 +27,20 @@ data class LauncherPanel(
 )
 
 /**
- * A palm-tracked 3D application launcher.
+ * A palm-summoned 3D application launcher.
  *
- * The launcher is a textured panel attached to the user's palm. It is not a Compose overlay and
- * not positioned in screen pixels: [updateFromHand] derives a real palm pose from the MediaPipe
- * landmarks and a depth estimate from the apparent palm width, then smooths it.
+ * Only the **left** hand raises it (matching the design: right hand points/clicks, left palm opens
+ * the app menu). Handedness comes from MediaPipe, not from a wrist-position guess, so raising the
+ * right hand no longer opens it.
  *
- * Pocket XR draws a similar launcher in-scene (`LauncherGl`); this is an independent
- * implementation with a single generated texture instead of per-icon meshes.
+ * Stability is the priority. On a 3DoF (IMU-only) device there is no positional hand tracking, so
+ * unprojecting the palm at a monocular depth makes the panel swing wildly. Instead the launcher is
+ * anchored in front of the head:
+ *  - fixed [DISTANCE_METERS] from the face,
+ *  - biased down and to the left, with a small, heavily smoothed offset from the palm's position in
+ *    the camera image so it still visibly follows the hand,
+ *  - always facing the user, at a fixed orientation relative to the head.
+ * This makes it steady under head rotation while still feeling attached to the open palm.
  */
 object LauncherState {
 
@@ -54,8 +59,29 @@ object LauncherState {
     private val _highlighted = MutableStateFlow(-1)
     val highlighted: StateFlow<Int> = _highlighted.asStateFlow()
 
+    // ---- Filtering state ----
+    private var palmCenterX = Float.NaN
+    private var palmCenterY = Float.NaN
+    private var lastPalmSeenMs = 0L
+    private var stableFrames = 0
     private var smoothPosition: Vector3? = null
     private var smoothRotation: Quaternion? = null
+
+    /** Fixed working distance in metres. */
+    private const val DISTANCE_METERS = 0.42f
+    /** The launcher sits slightly below eye level and to the left of centre. */
+    private const val BASE_RIGHT_OFFSET = -0.11f
+    private const val BASE_UP_OFFSET = -0.09f
+    /** How far the panel may drift toward the palm in the image, in metres. */
+    private const val PALM_RIGHT_RANGE = 0.10f
+    private const val PALM_UP_RANGE = 0.06f
+
+    private const val CENTER_ALPHA = 0.22f
+    private const val POSITION_ALPHA = 0.20f
+    private const val ROTATION_ALPHA = 0.20f
+    private const val POSITION_DEADBAND_SQ = 0.0004f // 2 cm
+    private const val SHOW_FRAMES = 2
+    private const val HIDE_AFTER_MS = 350L
 
     fun setApps(apps: List<AppEntry>) {
         columns = chooseColumns(apps.size)
@@ -76,12 +102,10 @@ object LauncherState {
         _highlighted.value = index
     }
 
-    /** Drops the launcher from the scene. The app list and texture are kept. */
+    /** Drops the launcher from the scene and forgets the filter state. The app list is kept. */
     fun hide() {
         _panel.value = null
-        smoothPosition = null
-        smoothRotation = null
-        _highlighted.value = -1
+        clearTracking()
     }
 
     fun reset() {
@@ -89,15 +113,21 @@ object LauncherState {
         _apps.value = emptyList()
         _bitmap.value = null
         _highlighted.value = -1
+        clearTracking()
+    }
+
+    private fun clearTracking() {
+        palmCenterX = Float.NaN
+        palmCenterY = Float.NaN
+        stableFrames = 0
         smoothPosition = null
         smoothRotation = null
+        _highlighted.value = -1
     }
 
     /**
-     * Updates the launcher pose from a hand frame. Shows it while an open palm is visible and
-     * hides it otherwise.
-     *
-     * @param fovYDeg vertical camera field of view used to turn image-space landmarks into rays.
+     * Updates the launcher pose from a hand frame. Shows it while the **left** open palm is
+     * visible and holds it briefly through detection dropouts.
      */
     fun updateFromHand(frame: HandDetectionFrame, headPose: XrPose, fovYDeg: Float = XrMath.FOV_Y_DEG) {
         val imageWidth = frame.imageWidth
@@ -106,54 +136,60 @@ object LauncherState {
             hide()
             return
         }
-        val aspect = imageWidth.toFloat() / imageHeight.toFloat()
-        val tanHalfFov = tan(Math.toRadians(fovYDeg / 2.0)).toFloat()
-
-        val openPalm = frame.hands.firstOrNull { hand -> hand.size >= 21 && isOpenPalm(hand) }
-        if (openPalm == null) {
-            hide()
+        val now = SystemClock.elapsedRealtime()
+        val leftPalm = frame.hands.indices.firstOrNull { index ->
+            val hand = frame.hands[index]
+            hand.size >= 21 && isOpenPalm(hand) && isLeftHand(frame, index)
+        }?.let { frame.hands[it] }
+        if (leftPalm == null) {
+            if (now - lastPalmSeenMs > HIDE_AFTER_MS) hide()
             return
         }
+        lastPalmSeenMs = now
+        stableFrames++
 
-        val wrist = openPalm[0]
-        val indexMcp = openPalm[5]
-        val pinkyMcp = openPalm[17]
-        val palmCenter = HandPoint(
-            x = (wrist.x + indexMcp.x + pinkyMcp.x) / 3f,
-            y = (wrist.y + indexMcp.y + pinkyMcp.y) / 3f,
-        )
+        val wrist = leftPalm[0]
+        val indexMcp = leftPalm[5]
+        val pinkyMcp = leftPalm[17]
+        val rawCenterX = (wrist.x + indexMcp.x + pinkyMcp.x) / 3f
+        val rawCenterY = (wrist.y + indexMcp.y + pinkyMcp.y) / 3f
+        palmCenterX = ema(palmCenterX, rawCenterX, CENTER_ALPHA)
+        palmCenterY = ema(palmCenterY, rawCenterY, CENTER_ALPHA)
 
-        val centerDir = landmarkDirection(palmCenter, aspect, tanHalfFov)
-        val worldDir = (headPose.rotation * centerDir).let { normalize(it) }
+        // Small, bounded follow of the palm in the image. This never changes depth, so the panel
+        // cannot fly away or dive at the face.
+        val yaw = ((palmCenterX - 0.5f) * 2f).coerceIn(-1f, 1f)
+        val pitch = ((0.5f - palmCenterY) * 2f).coerceIn(-1f, 1f)
+        val forward = headPose.rotation * Vector3(0f, 0f, -1f)
+        val right = headPose.rotation * Vector3(1f, 0f, 0f)
+        val up = headPose.rotation * Vector3(0f, 1f, 0f)
+        val rawPosition = headPose.position +
+            forward * DISTANCE_METERS +
+            right * (BASE_RIGHT_OFFSET + yaw * PALM_RIGHT_RANGE) +
+            up * (BASE_UP_OFFSET + pitch * PALM_UP_RANGE)
 
-        // Apparent palm width: index MCP to pinky MCP. Average adult palm width is ~0.08 m.
-        val palmFraction = abs(indexMcp.x - pinkyMcp.x).coerceAtLeast(0.015f)
-        val distance = (0.08f / (2f * palmFraction * tanHalfFov * aspect))
-            .coerceIn(0.28f, 0.85f)
-        val position = headPose.position + worldDir * distance
+        val position = smoothPosition?.let { previous -> smooth(previous, rawPosition) } ?: rawPosition
+        smoothPosition = position
 
-        val rotation = SpatialWindowManager.facingOrientation(position, headPose.position)
-        val filteredPosition = smoothPosition?.let { previous ->
-            lerp(previous, position, 0.35f)
-        } ?: position
-        val filteredRotation = smoothRotation?.let { previous ->
-            XrTransforms.slerp(previous, rotation, 0.35f)
-        } ?: rotation
-        smoothPosition = filteredPosition
-        smoothRotation = filteredRotation
+        val targetRotation = SpatialWindowManager.facingOrientation(position, headPose.position)
+        val rotation = smoothRotation?.let { previous ->
+            XrTransforms.slerp(previous, targetRotation, ROTATION_ALPHA)
+        } ?: targetRotation
+        smoothRotation = rotation
 
-        val bitmap = _bitmap.value
-        val rowsForBitmap = rows(_apps.value.size)
-        // One grid cell is roughly 6 cm wide, so the panel grows with the number of columns.
-        val width = (columns * 0.06f).coerceIn(0.30f, 0.62f)
-        val aspectBitmap = if (bitmap != null && bitmap.width > 0) {
-            bitmap.height.toFloat() / bitmap.width.toFloat()
+        // Wait for a couple of detections so a single false positive cannot pop it in.
+        if (_panel.value == null && stableFrames < SHOW_FRAMES) return
+
+        val width = panelWidth()
+        val bitmapValue = _bitmap.value
+        val aspectBitmap = if (bitmapValue != null && bitmapValue.width > 0) {
+            bitmapValue.height.toFloat() / bitmapValue.width.toFloat()
         } else {
-            rowsForBitmap.toFloat() / columns.toFloat()
+            rows(_apps.value.size).toFloat() / columns.toFloat()
         }
         _panel.value = LauncherPanel(
-            position = filteredPosition,
-            rotation = filteredRotation,
+            position = position,
+            rotation = rotation,
             widthMeters = width,
             heightMeters = width * aspectBitmap,
             columns = columns,
@@ -161,25 +197,45 @@ object LauncherState {
         )
     }
 
+    /** True when the hand at [index] is the user's left hand. */
+    private fun isLeftHand(frame: HandDetectionFrame, index: Int): Boolean {
+        // MediaPipe labels are the subject's own hands, so this needs no mirror correction and no
+        // wrist-position guess (that guess is what let a right hand on the left side open it).
+        return frame.handedness.getOrNull(index) == "Left"
+    }
+
     /** Maps normalized launcher-surface coordinates to an app index, or -1. */
     fun indexAt(u: Float, v: Float): Int {
         val panel = _panel.value ?: return -1
         if (panel.entries.isEmpty()) return -1
-        val rows = rows(panel.entries.size)
+        val panelColumns = panel.columns.coerceAtLeast(1)
+        val panelRows = ceil(panel.entries.size.toFloat() / panelColumns).toInt().coerceAtLeast(1)
         if (u !in 0f..1f || v !in 0f..1f) return -1
-        val column = (u * panel.columns).toInt().coerceIn(0, panel.columns - 1)
-        val row = (v * rows).toInt().coerceIn(0, rows - 1)
-        val index = row * panel.columns + column
+        val column = (u * panelColumns).toInt().coerceIn(0, panelColumns - 1)
+        val row = (v * panelRows).toInt().coerceIn(0, panelRows - 1)
+        val index = row * panelColumns + column
         return if (index in panel.entries.indices) index else -1
     }
 
     fun rows(count: Int = _apps.value.size): Int =
         if (count <= 0) 1 else ceil(count.toFloat() / columns).toInt()
 
-    private fun landmarkDirection(point: HandPoint, aspect: Float, tanHalfFov: Float): Vector3 {
-        val x = (point.x * 2f - 1f) * aspect * tanHalfFov
-        val y = (1f - point.y * 2f) * tanHalfFov
-        return Vector3(x, y, -1f)
+    private fun panelWidth(): Float = (columns * 0.055f).coerceIn(0.32f, 0.56f)
+
+    private fun ema(previous: Float, current: Float, alpha: Float): Float =
+        if (previous.isNaN()) current else previous + (current - previous) * alpha
+
+    /** Smooths a world-space position, but snaps inside a small deadband to kill jitter. */
+    private fun smooth(previous: Vector3, current: Vector3): Vector3 {
+        val dx = current.x - previous.x
+        val dy = current.y - previous.y
+        val dz = current.z - previous.z
+        if (dx * dx + dy * dy + dz * dz < POSITION_DEADBAND_SQ) return previous
+        return Vector3(
+            previous.x + dx * POSITION_ALPHA,
+            previous.y + dy * POSITION_ALPHA,
+            previous.z + dz * POSITION_ALPHA,
+        )
     }
 
     private fun isOpenPalm(hand: List<HandPoint>): Boolean {
@@ -197,18 +253,6 @@ object LauncherState {
         ).count { it }
         return extendedCount >= 3
     }
-
-    private fun normalize(v: Vector3): Vector3 {
-        val length = v.length()
-        if (length < 1e-6f) return Vector3(0f, 0f, -1f)
-        return Vector3(v.x / length, v.y / length, v.z / length)
-    }
-
-    private fun lerp(a: Vector3, b: Vector3, t: Float): Vector3 = Vector3(
-        a.x + (b.x - a.x) * t,
-        a.y + (b.y - a.y) * t,
-        a.z + (b.z - a.z) * t,
-    )
 }
 
 /** Renders the launcher's icon grid into a single texture. */
@@ -255,10 +299,11 @@ object LauncherTextureBuilder {
             val iconLeft = left + (CELL_PX - ICON_PX) / 2f
             val iconTop = top + 24f
             if (icon != null) {
+                // Draw into the destination rect instead of allocating a scaled copy per icon.
                 canvas.drawBitmap(
-                    Bitmap.createScaledBitmap(icon, ICON_PX, ICON_PX, true),
-                    iconLeft,
-                    iconTop,
+                    icon,
+                    null,
+                    RectF(iconLeft, iconTop, iconLeft + ICON_PX, iconTop + ICON_PX),
                     iconPaint,
                 )
             } else {

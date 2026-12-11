@@ -292,7 +292,11 @@ object HostedDisplayController {
         height: Int,
     ) {
         val app = context.applicationContext
-        stop(panelId)
+        // Replacing a panel with the same app keeps it running; replacing it with a different app
+        // terminates the old one so Android cannot move its task onto the phone's main display
+        // when the VirtualDisplay is released.
+        val previousPackage = HostedDisplayState.panelPackage(panelId)
+        stop(panelId, terminateApp = previousPackage != null && previousPackage != packageName)
         HostedDisplayState.resetPanel(panelId)
 
         val thread = HandlerThread("RealAndriodHost-$panelId").also { it.start() }
@@ -425,15 +429,7 @@ object HostedDisplayController {
 
     /** Stop every hosted panel session in [sessions] and release all their resources. */
     fun stopAll() {
-        sessions.entries.toList().forEach { (panelId, session) ->
-            runCatching { session.virtualDisplay.setSurface(null) }
-            runCatching { session.virtualDisplay.release() }
-            runCatching { session.imageReader.close() }
-            session.pendingFrame.getAndSet(null)?.let { recycleDisplayFrame(panelId, it) }
-            synchronized(session.frameBufferLock) { session.freeFrameBuffers.clear() }
-            session.thread.quitSafely()
-            HostedDisplayState.resetPanel(panelId)
-        }
+        sessions.keys.toList().forEach { panelId -> stop(panelId, terminateApp = true) }
         sessions.clear()
     }
 
@@ -443,9 +439,19 @@ object HostedDisplayController {
         stopLegacy()
     }
 
-    /** Stop the hosted session for [panelId] and release its resources. */
-    fun stop(panelId: String) {
+    /**
+     * Stop the hosted session for [panelId] and release its resources.
+     *
+     * When [terminateApp] is true the hosted package is force-stopped first. If the VirtualDisplay
+     * is released while the app still owns a task on it, Android moves that task to the default
+     * display — which is why Drive/Notes/Pay used to pop up on the phone after leaving XR.
+     */
+    fun stop(panelId: String, terminateApp: Boolean = true) {
         val session = sessions.remove(panelId) ?: return
+        val packageName = HostedDisplayState.panelPackage(panelId)
+        // Kill the hosted app before releasing the display, so its task is gone by the time the
+        // display disappears and cannot be migrated to the phone's main screen.
+        if (terminateApp && packageName != null) terminateApp(packageName)
         runCatching { session.virtualDisplay.setSurface(null) }
         runCatching { session.virtualDisplay.release() }
         runCatching { session.imageReader.close() }
@@ -453,6 +459,13 @@ object HostedDisplayController {
         synchronized(session.frameBufferLock) { session.freeFrameBuffers.clear() }
         session.thread.quitSafely()
         HostedDisplayState.resetPanel(panelId)
+    }
+
+    /** Kills an app that was hosted on a now-released display so its task cannot migrate. */
+    private fun terminateApp(packageName: String) {
+        scope.launch {
+            PrivilegeBridge.shell("am force-stop $packageName")
+        }
     }
 
     private fun stopLegacy() {

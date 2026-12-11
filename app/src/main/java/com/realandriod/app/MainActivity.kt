@@ -30,14 +30,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // Reconnect lazily; the bridge does nothing (and holds no sockets) while idle.
+        // Reconnect lazily and make sure the keep-alive service is alive. The bridge deliberately
+        // outlives the Activity: once paired it stays connected through app close and reboot.
         PrivilegeBridge.start()
-    }
-
-    override fun onStop() {
-        super.onStop()
-        // Unfocused apps must not keep the ADB transport (or its sockets) alive.
-        PrivilegeBridge.stop()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

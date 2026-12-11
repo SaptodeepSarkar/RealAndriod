@@ -38,14 +38,15 @@ class XrInteraction(
     private var wasPinching = false
     private var pinchStartMs = 0L
     private var dragWindowId: String? = null
-    private var dragOrigin: Vector3? = null
     private var dragLastPoint: Vector3? = null
     private var dragDistance = 0f
     private var pendingLaunch: AppEntryRef? = null
     private var pressHit: SurfaceHit? = null
 
-    private val pinchThreshold = 0.075f
+    private val pinchEnterThreshold = 0.055f
+    private val pinchExitThreshold = 0.085f
     private val dragThresholdMeters = 0.01f
+    private val dragDeadbandMeters = 0.004f
     private val shortPressMaxMs = 700L
 
     private data class AppEntryRef(val packageName: String, val label: String)
@@ -53,7 +54,6 @@ class XrInteraction(
     fun reset() {
         wasPinching = false
         dragWindowId = null
-        dragOrigin = null
         dragLastPoint = null
         dragDistance = 0f
         pendingLaunch = null
@@ -75,9 +75,12 @@ class XrInteraction(
         // Keep the palm launcher attached to an open palm every frame.
         LauncherState.updateFromHand(frame, headPose)
 
-        val hand = frame.hands.firstOrNull()
+        // The right hand points and clicks; the left palm only summons the launcher. Pick the
+        // right hand by MediaPipe handedness instead of trusting array order, which is arbitrary
+        // when two hands are visible.
+        val hand = pointerHand(frame)
         if (hand == null || hand.size < 21) {
-            finishPinch(now = SystemClock.elapsedRealtime(), headPose = headPose)
+            finishPinch(now = SystemClock.elapsedRealtime())
             wasPinching = false
             XrState.setPointer(PointerState())
             return
@@ -88,6 +91,9 @@ class XrInteraction(
         val ray = rayForLandmark(index, aspect, tanHalfFov, headPose)
 
         val pinchDistance = hypot(thumb.x - index.x, thumb.y - index.y)
+        // Hysteresis: enter a pinch on a close gap and only exit on a clearly open one, so a
+        // borderline pinch does not flicker on/off every frame and break drags.
+        val pinchThreshold = if (wasPinching) pinchExitThreshold else pinchEnterThreshold
         val pinching = pinchDistance < pinchThreshold
         val now = SystemClock.elapsedRealtime()
 
@@ -98,7 +104,6 @@ class XrInteraction(
         if (pinching && !wasPinching) {
             pinchStartMs = now
             dragWindowId = null
-            dragOrigin = null
             dragLastPoint = null
             dragDistance = 0f
             pendingLaunch = null
@@ -111,9 +116,11 @@ class XrInteraction(
                         LauncherState.setHighlighted(launcherIndex)
                     }
                 }
+                // The launcher is in front of the scene; pinching its background must not grab a
+                // window behind it.
+                launcherHit != null -> Unit
                 windowHit != null -> {
                     dragWindowId = windowHit.window.id
-                    dragOrigin = windowHit.worldPoint
                     dragLastPoint = windowHit.worldPoint
                     SpatialWindowManager.focus(windowHit.window.id)
                 }
@@ -132,16 +139,20 @@ class XrInteraction(
                     val last = dragLastPoint
                     if (current != null && last != null) {
                         val delta = current - last
-                        dragDistance += delta.length()
-                        if (dragDistance > dragThresholdMeters) {
-                            SpatialWindowManager.moveBy(windowId, delta)
+                        // Deadband the per-frame motion: ray/landmark jitter below a few millimetres
+                        // is ignored, and real motion is damped slightly so drags stay calm.
+                        if (delta.length() > dragDeadbandMeters) {
+                            dragDistance += delta.length()
+                            if (dragDistance > dragThresholdMeters) {
+                                SpatialWindowManager.moveBy(windowId, delta * 0.85f)
+                            }
+                            dragLastPoint = current
                         }
-                        dragLastPoint = current
                     }
                 }
             }
         } else if (!pinching && wasPinching) {
-            finishPinch(now, headPose)
+            finishPinch(now)
         }
 
         wasPinching = pinching
@@ -157,7 +168,7 @@ class XrInteraction(
         )
     }
 
-    private fun finishPinch(now: Long, headPose: XrPose) {
+    private fun finishPinch(now: Long) {
         val duration = now - pinchStartMs
         val launch = pendingLaunch
         val windowId = dragWindowId
@@ -177,11 +188,24 @@ class XrInteraction(
         }
         pendingLaunch = null
         dragWindowId = null
-        dragOrigin = null
         dragLastPoint = null
         dragDistance = 0f
         pressHit = null
         LauncherState.setHighlighted(-1)
+    }
+
+    /**
+     * Returns the right hand, or null when only the left hand is visible. If MediaPipe returned no
+     * labels at all (older model/empty classification) fall back to the first hand so tracking
+     * still works.
+     */
+    private fun pointerHand(frame: HandDetectionFrame): List<HandPoint>? {
+        val labelled = frame.hands.indices.firstOrNull { index ->
+            frame.handedness.getOrNull(index) == "Right"
+        }
+        if (labelled != null) return frame.hands.getOrNull(labelled)
+        val hasAnyLabel = frame.handedness.any { it.isNotBlank() }
+        return if (hasAnyLabel) null else frame.hands.firstOrNull()
     }
 
     /** Ray from the head through a hand landmark, using the camera's vertical FOV. */
