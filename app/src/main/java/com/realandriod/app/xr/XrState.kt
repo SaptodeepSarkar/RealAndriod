@@ -25,6 +25,13 @@ object XrState {
     private val _status = MutableStateFlow("Starting…")
     val status: StateFlow<String> = _status.asStateFlow()
 
+    /**
+     * Stable explanation of why tracking is not 6DoF, or null while ARCore is healthy. Set once
+     * when the renderer falls back; never toggled per frame, so the HUD cannot oscillate.
+     */
+    private val _trackingNote = MutableStateFlow<String?>(null)
+    val trackingNote: StateFlow<String?> = _trackingNote.asStateFlow()
+
     fun setPointer(value: PointerState) {
         _pointer.value = value
     }
@@ -33,8 +40,13 @@ object XrState {
         _status.value = value
     }
 
+    fun setTrackingNote(value: String?) {
+        _trackingNote.value = value
+    }
+
     fun reset() {
         _pointer.value = PointerState()
         _status.value = "Starting…"
+        _trackingNote.value = null
     }
 }

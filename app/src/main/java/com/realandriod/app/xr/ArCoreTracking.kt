@@ -144,8 +144,11 @@ class ArCoreTracking(private val context: Context) {
     /**
      * Advances ARCore by one frame. Must be called on the GL thread with the EGL context current.
      * Returns null when no frame is available (paused, not started, or a transient error).
+     *
+     * [wantCameraImage] lets the caller skip the CPU-image acquisition on frames whose hand
+     * inference would be dropped anyway, so ARCore's image queue is not touched needlessly.
      */
-    fun update(): TrackingFrame? {
+    fun update(wantCameraImage: Boolean = true): TrackingFrame? {
         if (pauseRequested) {
             pauseRequested = false
             resumeRequested = false
@@ -180,8 +183,19 @@ class ArCoreTracking(private val context: Context) {
         val pose = camera.displayOrientedPose
         val timestampNs = frame.timestamp.takeIf { it > 0L } ?: System.nanoTime()
 
-        val cameraImage = if (tracking) {
-            runCatching { frame.acquireCameraImage() }.getOrNull()
+        // Only depth/semantic images require TRACKING. Per the ARCore Frame reference,
+        // acquireCameraImage() explicitly does *not* require a tracked session: it throws
+        // NotYetAvailableException for a few frames after start and occasionally while running.
+        // Gating it on TRACKING (as this used to) meant that on a device whose VIO is slow or
+        // unavailable, MediaPipe received no frames at all, so hands appeared frozen.
+        val cameraImage = if (wantCameraImage) {
+            runCatching { frame.acquireCameraImage() }
+                .onFailure { error ->
+                    if (error !is com.google.ar.core.exceptions.NotYetAvailableException) {
+                        Log.w(TAG, "acquireCameraImage failed: ${error.javaClass.simpleName}", error)
+                    }
+                }
+                .getOrNull()
         } else {
             null
         }

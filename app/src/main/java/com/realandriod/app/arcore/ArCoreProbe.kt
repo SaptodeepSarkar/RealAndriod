@@ -24,6 +24,20 @@ object ArCoreProbe {
     private const val POLL_INTERVAL_MS = 80L
 
     fun check(context: Context): ArCoreStatus {
+        // ARCore certification is declared by the device, not by the ARCore APK. Without this
+        // feature the service can still be installed and can even create a session, but its VIO
+        // never locks (we measured a permanent -22 ms camera/IMU desync on such a device). Report
+        // it honestly so the dashboard cannot promise 6DoF that the phone cannot deliver.
+        if (!context.packageManager.hasSystemFeature("android.hardware.camera.ar")) {
+            return ArCoreStatus(
+                availability = "UNSUPPORTED_DEVICE_NOT_CAPABLE",
+                detail = "This phone does not declare ARCore support " +
+                    "(android.hardware.camera.ar). Tracking uses the honest IMU 3DoF fallback; " +
+                    "world position cannot be anchored.",
+                supported = false,
+                installed = false,
+            )
+        }
         return runCatching {
             val availability = resolve(context)
             when (availability) {

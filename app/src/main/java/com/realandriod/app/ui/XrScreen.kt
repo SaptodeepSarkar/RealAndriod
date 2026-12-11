@@ -163,7 +163,7 @@ fun XrScreen(onExit: () -> Unit) {
         val started = binder.start(texture) { message ->
             XrState.setStatus("Camera: $message")
         }
-        if (started) XrState.setStatus("Passthrough live (IMU fallback)")
+        if (started) XrState.setStatus("Passthrough live (3DoF IMU)")
         // No stop() in a finally/cancellation path here. Compose cancels this effect before
         // launching the restarted one; a cleanup stop would then race the new binder.start() and
         // unbind the freshly bound camera, freezing the passthrough. The branch above and the
@@ -252,6 +252,7 @@ fun XrScreen(onExit: () -> Unit) {
                 handFps = HandState.fps.value,
                 trackingLabel = frame.source.name,
                 tracking = frame.isTracking,
+                note = XrState.trackingNote.value,
             )
             delay(HUD_SAMPLE_MS)
         }
@@ -267,6 +268,7 @@ fun XrScreen(onExit: () -> Unit) {
             trackingLabel = hud.trackingLabel,
             tracking = hud.tracking,
             pointer = hud.pointer,
+            note = hud.note,
             modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
         )
 
@@ -365,6 +367,7 @@ private data class HudSample(
     val handFps: Float = 0f,
     val trackingLabel: String = "NONE",
     val tracking: Boolean = false,
+    val note: String? = null,
 )
 
 @Composable
@@ -375,6 +378,7 @@ private fun StatusHud(
     trackingLabel: String,
     tracking: Boolean,
     pointer: com.realandriod.app.xr.PointerState,
+    note: String?,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -391,6 +395,9 @@ private fun StatusHud(
                 color = Text3,
                 fontSize = 10.sp,
             )
+            if (!note.isNullOrBlank()) {
+                Text(note, color = Text3, fontSize = 10.sp)
+            }
             if (pointer.visible) {
                 Text(
                     if (pointer.pinching) "pinch" else "point",

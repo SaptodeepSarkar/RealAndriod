@@ -96,7 +96,7 @@ class CameraXrBinder(
             if (generation.get() != token) return false
             provider = cameraProvider
 
-            val handTracker = HandTracker(context)
+            val handTracker = withContext(Dispatchers.IO) { HandTracker(context) }
 
             val previewExec = requireNotNull(previewExecutor)
             val rotation = displayRotation()

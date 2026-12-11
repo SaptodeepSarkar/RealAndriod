@@ -45,6 +45,13 @@ class ArCoreHandSource(private val context: Context) {
     private var dropped = 0
     private var lastLogMs = 0L
 
+    /**
+     * True when [submit] would actually keep a frame. Callers on the render thread use this to
+     * avoid acquiring an ARCore CPU image (and its buffer lock) on frames that would be dropped.
+     */
+    fun wantsFrame(nowMs: Long = SystemClock.elapsedRealtime()): Boolean =
+        !closed && !busy.get() && nowMs - lastAcceptedMs >= MIN_FRAME_INTERVAL_MS
+
     /** Submits the image for detection. Ownership of [image] transfers to this method. */
     fun submit(image: Image, rotationDegrees: Int) {
         if (closed) {

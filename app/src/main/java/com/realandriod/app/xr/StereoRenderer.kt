@@ -10,6 +10,8 @@ import android.opengl.GLUtils
 import android.opengl.Matrix
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
 import android.view.Surface
 import com.realandriod.app.hands.ArCoreHandSource
 import com.realandriod.app.hosting.DisplayFrame
@@ -53,6 +55,8 @@ class StereoRenderer(
     enum class EyeLayout { MONO, STEREO_SBS }
 
     companion object {
+        private const val TAG = "RealAndriodXr"
+
         /** Legacy hosted-display size, still used for panels. */
         const val DISPLAY_WIDTH = 1280
         const val DISPLAY_HEIGHT = 720
@@ -66,6 +70,13 @@ class StereoRenderer(
 
         private const val NEAR = 0.05f
         private const val FAR = 100f
+
+        /**
+         * ARCore usually reaches TRACKING within a second or two. If it has not done so by this
+         * point, the session is not going to work on this device and keeping it alive blocks the
+         * camera from the working fallback.
+         */
+        private const val AR_TRACKING_TIMEOUT_MS = 8_000L
 
         private val VERTEX_SHADER = """
             uniform mat4 uMvp;
@@ -146,14 +157,25 @@ class StereoRenderer(
 
     private var externalTextureId = 0
     private var cameraSurfaceTexture: SurfaceTexture? = null
-    @Volatile
-    private var cameraFrameAvailable = false
 
     /** True while ARCore is driving the camera and camera tracking. */
     @Volatile
     private var arCoreActive = false
     @Volatile
     private var arCoreTexturesReady = false
+
+    /** When this surface started trying to track, and whether ARCore ever reached TRACKING. */
+    private var arCoreStartMs = 0L
+    private var arCoreEverTracked = false
+
+    // Scratch matrices reused by the render loop. These were allocated per window/eye every
+    // frame, which is pure GC churn on the GL thread.
+    private val windowTranslation = FloatArray(16)
+    private val windowRotation = FloatArray(16)
+    private val launcherTranslation = FloatArray(16)
+    private val launcherRotated = FloatArray(16)
+    private val inverseHeadRotation = FloatArray(16)
+    private val orthoScratch = FloatArray(16)
 
     private val panelTextures = mutableMapOf<String, Int>()
     private val panelTextureSize = mutableMapOf<String, Pair<Int, Int>>()
@@ -231,15 +253,36 @@ class StereoRenderer(
     }
 
     private fun setupCameraSurfaceTexture() {
-        val texture = SurfaceTexture(externalTextureId).apply {
-            setOnFrameAvailableListener { cameraFrameAvailable = true }
-        }
+        // No frame-available listener: the render loop pulls the newest frame once per pass with
+        // updateTexImage(), which is the standard GLSurfaceView + camera pattern. Relying on the
+        // callback (registered from a thread with no Looper) was a source of frozen previews.
+        val texture = SurfaceTexture(externalTextureId)
         cameraSurfaceTexture = texture
 
+        // `android.hardware.camera.ar` is required for an ARCore-certified device. When it is
+        // absent ARCore can create a session but its VIO never establishes tracking (this phone
+        // logs a permanent camera/IMU desync and stays kNotTracking). Using it anyway steals the
+        // camera from CameraX and starves both the preview and hand tracking, so fall back
+        // immediately instead of waiting for the watchdog.
+        val arCertified = context.packageManager.hasSystemFeature("android.hardware.camera.ar")
         val rotation = displayRotation()
-        val started = arCore.ensureStarted(externalTextureId, rotation, viewWidth, viewHeight)
+        val started = arCertified &&
+            arCore.ensureStarted(externalTextureId, rotation, viewWidth, viewHeight)
         arCoreActive = started
         arCoreTexturesReady = started
+        if (started) {
+            arCoreStartMs = SystemClock.elapsedRealtime()
+            arCoreEverTracked = false
+            XrState.setTrackingNote(null)
+        } else if (!arCertified) {
+            val reason = "3DoF: this phone is not ARCore-certified (no camera.ar)"
+            XrState.setTrackingNote(reason)
+            Log.i(TAG, "ARCore not attempted: $reason")
+        } else {
+            val reason = arCore.lastError ?: "ARCore could not start — using 3DoF"
+            XrState.setTrackingNote(reason)
+            Log.w(TAG, "ARCore failed to start: $reason")
+        }
         mainHandler.post {
             onCameraSurfaceReady(texture, started)
             if (!started) {
@@ -294,16 +337,25 @@ class StereoRenderer(
     // ------------------------------------------------------------------
 
     private fun pumpArCore() {
-        val frame = arCore.update()
+        val now = SystemClock.elapsedRealtime()
+        val frame = arCore.update(wantCameraImage = handSource.wantsFrame(now))
         if (frame == null) {
             // Paused, or ARCore failed. On failure, hand the camera over to CameraX once.
             if (!arCore.isRunning && arCore.lastError != null) {
-                arCoreActive = false
-                cameraSurfaceTexture?.let { texture ->
-                    mainHandler.post { onCameraSurfaceReady(texture, false) }
-                }
-                TrackingService.onArCoreTracking(false)
+                fallBackFromArCore(arCore.lastError ?: "ARCore stopped")
             }
+            return
+        }
+
+        if (frame.isTracking) {
+            arCoreEverTracked = true
+        } else if (!arCoreEverTracked && now - arCoreStartMs > AR_TRACKING_TIMEOUT_MS) {
+            // ARCore started but never produced a tracked pose. That is the signature of an
+            // uncertified / badly calibrated device: keeping the session alive freezes the
+            // preview and starves hands. Switch to the honest CameraX + IMU 3DoF path.
+            fallBackFromArCore(
+                "ARCore could not establish 6DoF on this phone — using IMU 3DoF",
+            )
             return
         }
 
@@ -317,18 +369,32 @@ class StereoRenderer(
             if (texture != null) {
                 runCatching { texture.updateTexImage() }
                 runCatching { texture.getTransformMatrix(cameraTexMatrix) }
-                cameraFrameAvailable = false
             }
         }
     }
 
+    /**
+     * Leaves ARCore for the CameraX + IMU path. Called on the GL thread; closing the session here
+     * releases the camera before CameraX binds to the same SurfaceTexture.
+     */
+    private fun fallBackFromArCore(reason: String) {
+        Log.w(TAG, "Falling back from ARCore: $reason")
+        arCoreActive = false
+        arCoreTexturesReady = false
+        runCatching { arCore.stop() }
+        XrState.setTrackingNote(reason)
+        cameraSurfaceTexture?.let { texture ->
+            mainHandler.post { onCameraSurfaceReady(texture, false) }
+        }
+        TrackingService.onArCoreTracking(false)
+    }
+
     private fun pumpCameraXTexture() {
         val texture = cameraSurfaceTexture ?: return
-        if (cameraFrameAvailable) {
-            runCatching { texture.updateTexImage() }
-            runCatching { texture.getTransformMatrix(cameraTexMatrix) }
-            cameraFrameAvailable = false
-        }
+        // updateTexImage() is a cheap no-op when no new camera frame has arrived, so pulling it
+        // every render pass is safe and cannot leave the preview stuck on an old frame.
+        runCatching { texture.updateTexImage() }
+        runCatching { texture.getTransformMatrix(cameraTexMatrix) }
     }
 
     // ------------------------------------------------------------------
@@ -367,15 +433,13 @@ class StereoRenderer(
         Matrix.setIdentityM(model, 0)
         Matrix.rotateM(model, 0, -fit.rotation.toFloat(), 0f, 0f, 1f)
         Matrix.scaleM(model, 0, fit.width / 2f, fit.height / 2f, 1f)
-        val ortho = FloatArray(16).also {
-            Matrix.orthoM(
-                it, 0,
-                -viewWidth / 2f, viewWidth / 2f,
-                -viewHeight / 2f, viewHeight / 2f,
-                -1f, 1f,
-            )
-        }
-        Matrix.multiplyMM(mvp, 0, ortho, 0, model, 0)
+        Matrix.orthoM(
+            orthoScratch, 0,
+            -viewWidth / 2f, viewWidth / 2f,
+            -viewHeight / 2f, viewHeight / 2f,
+            -1f, 1f,
+        )
+        Matrix.multiplyMM(mvp, 0, orthoScratch, 0, model, 0)
         drawQuad(
             program = program,
             textureId = externalTextureId,
@@ -405,15 +469,13 @@ class StereoRenderer(
         val ordered = windows.sortedBy { if (it.id == focusedId) 1 else 0 }
         for (window in ordered) {
             val textureId = panelTextures[window.id] ?: continue
-            val translation = FloatArray(16)
-            Matrix.setIdentityM(translation, 0)
+            Matrix.setIdentityM(windowTranslation, 0)
             Matrix.translateM(
-                translation, 0,
+                windowTranslation, 0,
                 window.position.x, window.position.y, window.position.z,
             )
-            val rotation = FloatArray(16)
-            XrTransforms.rotationMatrix(window.rotation, rotation)
-            Matrix.multiplyMM(model, 0, translation, 0, rotation, 0)
+            XrTransforms.rotationMatrix(window.rotation, windowRotation)
+            Matrix.multiplyMM(model, 0, windowTranslation, 0, windowRotation, 0)
             Matrix.scaleM(model, 0, window.widthMeters / 2f, window.heightMeters / 2f, 1f)
 
             Matrix.multiplyMM(mvp, 0, projectionMatrix, 0, viewMatrix, 0)
@@ -434,13 +496,14 @@ class StereoRenderer(
         val launcher = LauncherState.panel.value
         val launcherTexture = launcherTextureId
         if (launcher != null && launcherTexture != 0) {
-            Matrix.setIdentityM(model, 0)
-            Matrix.translateM(model, 0, launcher.position.x, launcher.position.y, launcher.position.z)
-            val rotation = FloatArray(16)
-            XrTransforms.rotationMatrix(launcher.rotation, rotation)
-            val rotated = FloatArray(16)
-            Matrix.multiplyMM(rotated, 0, model, 0, rotation, 0)
-            rotated.copyInto(model)
+            Matrix.setIdentityM(launcherTranslation, 0)
+            Matrix.translateM(
+                launcherTranslation, 0,
+                launcher.position.x, launcher.position.y, launcher.position.z,
+            )
+            XrTransforms.rotationMatrix(launcher.rotation, windowRotation)
+            Matrix.multiplyMM(launcherRotated, 0, launcherTranslation, 0, windowRotation, 0)
+            launcherRotated.copyInto(model)
             Matrix.scaleM(model, 0, launcher.widthMeters / 2f, launcher.heightMeters / 2f, 1f)
             Matrix.multiplyMM(mvp, 0, projectionMatrix, 0, viewMatrix, 0)
             Matrix.multiplyMM(mvp, 0, mvp, 0, model, 0)
@@ -685,11 +748,10 @@ class StereoRenderer(
 
     /** Builds V = R(conjugate(head)) * T(-headPosition). */
     private fun buildViewMatrix(headPose: XrPose, out: FloatArray) {
-        val inverseRotation = FloatArray(16)
-        XrTransforms.rotationMatrix(headPose.rotation.conjugate(), inverseRotation)
+        XrTransforms.rotationMatrix(headPose.rotation.conjugate(), inverseHeadRotation)
         Matrix.setIdentityM(temp, 0)
         Matrix.translateM(temp, 0, -headPose.position.x, -headPose.position.y, -headPose.position.z)
-        Matrix.multiplyMM(out, 0, inverseRotation, 0, temp, 0)
+        Matrix.multiplyMM(out, 0, inverseHeadRotation, 0, temp, 0)
     }
 
     private fun createExternalTexture(): Int {

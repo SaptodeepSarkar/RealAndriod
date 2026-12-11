@@ -38,7 +38,10 @@ class HandTracker(context: Context) {
                     .setModelAssetPath(MODEL_ASSET)
                     .build()
             )
-            .setRunningMode(RunningMode.IMAGE)
+            // VIDEO mode reuses temporal tracking between frames, so the expensive palm detector
+            // runs once and later frames only run landmarks. IMAGE mode (the previous setting)
+            // re-detected every frame, which was the main CPU cost behind the low hand rate.
+            .setRunningMode(RunningMode.VIDEO)
             .setNumHands(2)
             .setMinHandDetectionConfidence(0.5f)
             .setMinHandPresenceConfidence(0.5f)
@@ -73,7 +76,9 @@ class HandTracker(context: Context) {
                 val image = BitmapImageBuilder(oriented).build()
                 val start = SystemClock.elapsedRealtimeNanos()
                 val result = try {
-                    landmarker.detect(image)
+                    // VIDEO mode: monotonic timestamps let MediaPipe keep tracking the hand
+                    // between frames instead of running palm detection each time.
+                    landmarker.detectForVideo(image, timestampMs)
                 } finally {
                     // The task borrows the image; it does not own it. Closing it here prevents a
                     // native MPImage container leaking on every camera frame.
